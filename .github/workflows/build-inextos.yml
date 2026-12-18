@@ -337,7 +337,7 @@ jobs:
       - name: Build ext4 rootfs image
         run: |
           set -e
-          sudo mke2fs -t ext4 -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
+          sudo mke2fs -t ext4 -O ^orphan_file -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
             -b 4096 -d rootdir -m 1 rootfs-final.ext4 1984M
           sudo e2fsck -fy rootfs-final.ext4 || true
           sudo e2fsck -fn rootfs-final.ext4
