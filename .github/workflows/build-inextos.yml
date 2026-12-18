@@ -1,0 +1,308 @@
+name: build-inextos
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+env:
+  OPENWRT_REPO: https://github.com/openwrt/openwrt.git
+  OPENWRT_BRANCH: openwrt-25.12
+  INEXT_SRC_URL: http://my.tmos.cn:11880/api/v1/s/5729e5be/download/iNextOSA_26.2.1_K50s_trixie_vendor_6.1.115_minimal.img.xz
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare host
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential bzip2 ca-certificates ccache clang cmake cpio \
+            curl device-tree-compiler dos2unix file flex g++-multilib gawk gcc-multilib \
+            genisoimage gettext git jq libelf-dev libncurses-dev libssl-dev lld llvm \
+            ninja-build patch perl pkgconf python3 python3-dev python3-pyelftools \
+            rsync swig unzip zip wget xz-utils zlib1g-dev zstd dwarves \
+            u-boot-tools e2fsprogs e2tools kmod openssl
+          sudo timedatectl set-timezone Asia/Shanghai
+          echo "RELEASE_TAG=inextos-ax1800pro-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
+          nproc
+
+      - name: Clone OpenWrt 25.12
+        run: |
+          git clone --depth=1 --single-branch -b "$OPENWRT_BRANCH" "$OPENWRT_REPO" ./wrt
+          cd wrt
+          git rev-parse HEAD > ../openwrt-commit.txt
+
+      - name: Apply board patches
+        run: |
+          cd wrt
+          for p in ../patches/25.12/*.patch; do
+            echo "== apply $p"
+            git apply --check "$p"
+            git apply "$p"
+          done
+          [ -f target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts ]
+          grep -q 'define Device/jdcloud_re-ss-01' target/linux/qualcommax/image/ipq60xx.mk
+          grep -qx 'LINUX_VERSION-6.12 = .120' target/linux/generic/kernel-6.12
+
+      - name: Add iNextOS kernel config
+        run: |
+          python3 ../scripts/apply-kernel-config.py .
+          cd ..
+          # sanity values
+          grep -q '^CONFIG_EXT4_FS=y' wrt/target/linux/generic/config-6.12
+          grep -q '^CONFIG_CMDLINE_FORCE=y' wrt/target/linux/generic/config-6.12
+          grep -q '^CONFIG_CGROUPS=y' wrt/target/linux/generic/config-6.12
+          grep -q '^CONFIG_CMDLINE="root=/dev/mmcblk0p18 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"' wrt/target/linux/generic/config-6.12
+          echo "kernel config OK"
+
+      - name: Configure OpenWrt
+        run: |
+          cat > wrt/.config <<'EOF'
+          CONFIG_TARGET_qualcommax=y
+          CONFIG_TARGET_qualcommax_ipq60xx=y
+          CONFIG_TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-ss-01=y
+          CONFIG_PACKAGE_kmod-usb3=y
+          CONFIG_PACKAGE_kmod-usb-storage=y
+          CONFIG_PACKAGE_kmod-usb-storage-uas=y
+          CONFIG_PACKAGE_kmod-fs-vfat=y
+          CONFIG_PACKAGE_kmod-fs-exfat=y
+          CONFIG_PACKAGE_kmod-fs-ntfs3=y
+          CONFIG_PACKAGE_kmod-veth=y
+          CONFIG_PACKAGE_kmod-tun=y
+          CONFIG_PACKAGE_kmod-br-netfilter=y
+          CONFIG_CCACHE=y
+          EOF
+          cd wrt
+          make defconfig -j"$(nproc)"
+          grep -E 'CONFIG_TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-ss-01=y|CONFIG_PACKAGE_kmod-qca-nss-dp=y|CONFIG_PACKAGE_kmod-ath11k-ahb=y|CONFIG_PACKAGE_ath11k-firmware-ipq6018=y' .config || true
+
+      - name: Restore build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            wrt/.ccache
+            wrt/staging_dir/host
+            wrt/staging_dir/toolchain-*
+            wrt/dl
+          key: inextos-openwrt-v1-${{ github.run_id }}
+          restore-keys: |
+            inextos-openwrt-v1-
+
+      - name: Build OpenWrt kernel and modules
+        run: |
+          cd wrt
+          make -j"$(nproc)" V=w
+
+      - name: Save build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            wrt/.ccache
+            wrt/staging_dir/host
+            wrt/staging_dir/toolchain-*
+            wrt/dl
+          key: inextos-openwrt-v1-${{ github.run_id }}
+
+      - name: Collect kernel, modules, firmware
+        run: |
+          set -e
+          mkdir -p stage
+          IMAGE=$(find wrt/build_dir -path '*linux-6.12.120/arch/arm64/boot/Image' -type f | head -1)
+          DTB=$(find wrt/build_dir -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
+          MODDIR=$(find wrt/build_dir wrt/staging_dir -type d -path '*/lib/modules/6.12.120' | head -1)
+          TARGET_DIR="${MODDIR%/lib/modules/6.12.120}"
+          echo "IMAGE=$IMAGE"
+          echo "DTB=$DTB"
+          echo "MODDIR=$MODDIR"
+          echo "TARGET_DIR=$TARGET_DIR"
+          [ -n "$IMAGE" ] && [ -f "$IMAGE" ]
+          [ -n "$DTB" ] && [ -f "$DTB" ]
+          [ -n "$MODDIR" ] && [ -d "$MODDIR" ]
+          cp "$IMAGE" stage/Image
+          cp "$DTB" stage/ipq6000-re-ss-01.dtb
+          mkdir -p stage/modules stage/firmware
+          cp -a "$MODDIR/." stage/modules/
+          if [ -d "$TARGET_DIR/lib/firmware" ]; then
+            cp -a "$TARGET_DIR/lib/firmware/." stage/firmware/
+          fi
+          echo "=== module files ==="
+          find stage/modules -name '*.ko' | sed 's#.*/##' | sort | head -120 || true
+          echo "=== firmware files ==="
+          find stage/firmware -type f | sed 's#.*/##' | sort | head -80 || true
+          # 从 OpenWrt modules.d 生成 modules-load 列表
+          {
+            printf '%s\n' qca_nss_dp qca_ssdk ath11k_ahb ath11k
+            if [ -d "$TARGET_DIR/etc/modules.d" ]; then
+              cat "$TARGET_DIR/etc/modules.d/"* 2>/dev/null || true
+            fi
+          } | sed 's/#.*//' | awk 'NF==1 {print $1}' | sort -u > stage/modules-load.txt
+          echo "=== modules-load ==="; cat stage/modules-load.txt || true
+
+      - name: Build FIT kernel
+        run: |
+          set -e
+          cd stage
+          gzip -9 -n -c Image > Image.gz
+          cat > kernel.its <<'EOF'
+          /dts-v1/;
+          / {
+              description = "iNextOS AX1800 Pro (JDCloud RE-SS-01)";
+              #address-cells = <1>;
+              images {
+                  kernel-1 {
+                      description = "Linux 6.12.120 iNextOS";
+                      data = /incbin/("Image.gz");
+                      type = "kernel";
+                      arch = "arm64";
+                      os = "linux";
+                      compression = "gzip";
+                      load = <0x41000000>;
+                      entry = <0x41000000>;
+                      hash-1 { algo = "sha256"; };
+                  };
+                  fdt-1 {
+                      description = "JDCloud RE-SS-01 DTB";
+                      data = /incbin/("ipq6000-re-ss-01.dtb");
+                      type = "flat_dt";
+                      arch = "arm64";
+                      compression = "none";
+                      hash-1 { algo = "sha256"; };
+                  };
+              };
+              configurations {
+                  default = "config-1";
+                  config-1 {
+                      description = "iNextOS AX1800 Pro";
+                      kernel = "kernel-1";
+                      fdt = "fdt-1";
+                  };
+              };
+          };
+          EOF
+          mkimage -f kernel.its ../inextos-kernel.itb
+          ls -lh ../inextos-kernel.itb
+          dumpimage -l ../inextos-kernel.itb | head -40
+          K=$(stat -c%s ../inextos-kernel.itb)
+          echo "kernel.itb bytes=$K"
+          [ "$K" -lt 12582912 ] || { echo "内核 FIT 超过 12M 槽，需要裁剪/开启更强压缩"; exit 1; }
+
+      - name: Download iNextOS ARM64 image
+        run: |
+          set -e
+          curl -fL --retry 4 --retry-delay 3 -o inext-src.img.xz "$INEXT_SRC_URL"
+          xz -dc inext-src.img.xz > inext-src.img
+          rm -f inext-src.img.xz
+          ls -lh inext-src.img
+          python3 scripts/extract-rootfs.py inext-src.img rootfs-src.ext4 rootfs
+          rm -f inext-src.img
+          ls -lh rootfs-src.ext4
+
+      - name: Prepare iNextOS rootfs
+        run: |
+          set -e
+          MNT=$PWD/rootfs-mnt
+          mkdir -p "$MNT"
+          sudo mount -o loop rootfs-src.ext4 "$MNT"
+          trap 'sudo umount "$MNT" 2>/dev/null || true' EXIT
+
+          # 裁剪体积，保证能放进 2G rootfs 分区
+          for d in \
+            usr/lib/modules usr/lib/firmware usr/lib/linux-image-6.1.115-vendor-rk35xx \
+            usr/lib/chromium usr/share/doc usr/share/man usr/share/vim usr/share/locale \
+            usr/share/fonts usr/share/consolefonts usr/lib/jellyfin-ffmpeg usr/lib/git-core \
+            var/lib/apt var/lib/dpkg var/cache root/.cache; do
+            sudo rm -rf "$MNT/$d"
+          done
+          sudo mkdir -p "$MNT/lib/modules" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
+
+          # 拷贝新内核模块、固件与 modules-load
+          sudo cp -a stage/modules/. "$MNT/lib/modules/"
+          sudo cp -a stage/firmware/. "$MNT/lib/firmware/"
+          sudo cp stage/modules-load.txt "$MNT/etc/modules-load.d/openwrt.conf"
+
+          # overlay
+          sudo cp -a files/rootfs/. "$MNT/"
+          sudo cp scripts/install-to-emmc.sh "$MNT/root/install-to-emmc.sh"
+          sudo chmod +x "$MNT/root/install-to-emmc.sh"
+
+          # 关闭 iStoreNext 首次网络覆盖脚本，改由我们的 bridge 服务接管
+          sudo find "$MNT/etc/systemd/system" -name '*istorenext-init-network*' -delete || true
+          printf '#!/bin/sh\nexit 0\n' | sudo tee "$MNT/usr/lib/istorenext/istorenext-init-network" >/dev/null
+          sudo chmod +x "$MNT/usr/lib/istorenext/istorenext-init-network"
+          sudo rm -f "$MNT/root/.not_logged_in_yet"
+
+          # root 密码设为 root，方便串口/SSH 登录
+          HASH=$(openssl passwd -6 -salt inextos root)
+          sudo python3 - "$MNT/etc/shadow" "$HASH" <<'PY'
+          import sys
+          p, h = sys.argv[1], sys.argv[2]
+          lines = open(p).read().splitlines()
+          out = []
+          for line in lines:
+              if line.startswith('root:'):
+                  parts = line.split(':')
+                  parts[1] = h
+                  line = ':'.join(parts)
+              out.append(line)
+          open(p, 'w').write('\n'.join(out) + '\n')
+          PY
+
+          # 确保模块依赖和关键文件存在
+          sudo depmod -a -b "$MNT" 6.12.120
+          test -d "$MNT/lib/modules/6.12.120"
+          test -f "$MNT/lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin" || { echo "ERROR: missing ath11k board-2.bin"; find "$MNT/lib/firmware" -maxdepth 4 -type f | head -50; exit 1; }
+          echo "rootfs prepared; size:"
+          sudo du -sh "$MNT"
+
+          mkdir -p rootdir
+          sudo rsync -aHAX --numeric-ids "$MNT"/ rootdir/
+          sudo umount "$MNT"
+          trap - EXIT
+
+      - name: Build ext4 rootfs image
+        run: |
+          set -e
+          sudo mke2fs -t ext4 -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
+            -b 4096 -d rootdir -m 1 rootfs-final.ext4 1984M
+          sudo e2fsck -fy rootfs-final.ext4 || true
+          sudo e2fsck -fn rootfs-final.ext4
+          ls -lh rootfs-final.ext4
+          sudo debugfs -R 'ls -l /lib/modules/6.12.120' rootfs-final.ext4 | head -15
+          sudo debugfs -R 'ls -l /usr/local/sbin' rootfs-final.ext4 | head -10
+          sudo debugfs -R 'cat /etc/fstab' rootfs-final.ext4
+          mkdir -p release
+          xz -T0 -3 --check=crc32 -c rootfs-final.ext4 > release/inextos-rootfs-ax1800pro.ext4.xz
+          cp inextos-kernel.itb release/
+          cp scripts/install-to-emmc.sh release/
+          cp openwrt-commit.txt release/
+          (cd release && sha256sum * > sha256sums.txt)
+          ls -lh release
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
+          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p18 ext4）
+          - 根文件系统：iNextOS ARM64 rootfs（裁剪 rk35xx 模块/固件/Chromium，保留 iNextOS/roceos 主程序）
+          - 首次启动管理地址：http://192.168.100.1（可先给电脑设静态 192.168.100.2/24）
+          - root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
+          - 需要在已刷 OpenWrt + 2G GPT 的亚瑟上运行 install-to-emmc.sh；刷前备份 ART，刷坏可用 OpenWrt initramfs 恢复。
+          - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
+          gh release create "$RELEASE_TAG" release/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "iNextOS AX1800 Pro $RELEASE_TAG" \
+            --notes "$NOTES"

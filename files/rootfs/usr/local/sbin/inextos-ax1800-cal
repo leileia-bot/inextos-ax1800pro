@@ -1,0 +1,14 @@
+#!/bin/bash
+# 从 eMMC p15 (ART) 提取亚瑟 WiFi 校准数据，供 ath11k IPQ6018 使用
+set -u
+ART=/dev/mmcblk0p15
+DIR=/lib/firmware/ath11k/IPQ6018/hw1.0
+OUT="$DIR/cal-ahb-c000000.wifi.bin"
+mkdir -p "$DIR"
+if [ -b "$ART" ]; then
+  dd if="$ART" of="$OUT" bs=4096 skip=1 count=16 status=none || true
+  chmod 644 "$OUT" 2>/dev/null || true
+  echo "ART calibration extracted: $(ls -l "$OUT" 2>/dev/null)"
+else
+  echo "WARN: $ART not found"
+fi

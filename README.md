@@ -1,0 +1,44 @@
+# inextos-ax1800pro
+
+iNextOS ARM64（iNextOSA 26.2.1 / Debian 13 trixie）移植到京东云亚瑟 AX1800 Pro（qualcommax / ipq60xx / `jdcloud_re-ss-01`）的云编译仓库。
+
+## 产物
+
+每次成功构建会发布一个 Release，包含：
+
+- `inextos-kernel.itb`：Linux 6.12.120 + `ipq6000-re-ss-01.dtb` 的 FIT 内核（强制 cmdline `root=/dev/mmcblk0p18 rootfstype=ext4`）
+- `inextos-rootfs-ax1800pro.ext4.xz`：裁剪后的 iNextOS ARM64 rootfs（ext4，适配 2G rootfs 分区）
+- `install-to-emmc.sh`：在已有 OpenWrt 上执行的写入脚本
+- `sha256sums.txt`
+
+## 适配方式
+
+- 内核：OpenWrt 官方 `openwrt-25.12` + 6.12.120，叠加本仓库的亚瑟板级回移补丁，并补上 systemd / Debian 所需内核选项（cgroups、namespaces、seccomp、ext4 内建等）。
+- 用户态：直接使用 iNextOS 官方 ARM64 镜像（K50S 版本作为通用 ARM64 rootfs 来源），替换掉 Rockchip 内核模块/固件，换成亚瑟的模块和 ath11k 固件。
+- 裁剪：删除 Rockchip 的 `modules`、`firmware`、`linux-image`、Chromium、文档/多语言包、apt/dpkg 缓存等，使 rootfs 能装进 2G 分区。
+- 网络：启动时自动识别有线网口并组成 `br-lan`，固定管理地址 `192.168.100.1/24`；ART（p15）WiFi 校准数据会在模块加载前自动提取到 `/lib/firmware/ath11k/IPQ6018/hw1.0/`。
+
+## 刷入（前提：已经刷过带 2G GPT 的 OpenWrt）
+
+1. 备份 eMMC（尤其 p15 ART）。
+2. 确认当前已经刷过 `gpt-AX1800Pro-rootfs2048M.bin`，rootfs 分区（p18）≥ 2G。
+3. 把 Release 里的 `inextos-kernel.itb`、`inextos-rootfs-ax1800pro.ext4.xz`、`install-to-emmc.sh` 传到亚瑟（建议放 U 盘或数据分区，不要放 512M/1G 内存的 `/tmp`）。
+4. root 执行：
+
+```sh
+sh install-to-emmc.sh /path/to/inextos-kernel.itb /path/to/inextos-rootfs-ax1800pro.ext4.xz
+```
+
+脚本会把内核写到 p16/p17，rootfs 写到 p18 后自动重启。
+
+## 首次启动
+
+- 电脑接 LAN 口，手动设置 IP `192.168.100.2/24`，浏览器打开 `http://192.168.100.1`。
+- SSH/串口 root 密码：`root`（构建时重设）。
+- Web 端按 iNextOS 首次初始化流程操作。
+
+## 风险 / 限制
+
+- 亚瑟 RAM 为 512MB/1GB，iNextOS 官方建议 4GB，实际运行（Docker/桌面/媒体服务）可能严重吃紧，这是**试验性移植**。
+- 不包含 KVM（IPQ6000 无可用虚拟化硬件支持）；Chromium 已裁剪。
+- 回退：U-Boot 进入 OpenWrt initramfs / 重新刷 OpenWrt sysupgrade。

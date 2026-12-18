@@ -1,0 +1,38 @@
+#!/bin/bash
+# 亚瑟 AX1800 Pro 网络启动脚本：把所有以太网口加入 br-lan，固定管理地址 192.168.100.1
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# 等网络设备/驱动出现（最多 15 秒）
+ETHS=""
+for _ in $(seq 1 30); do
+  ETHS=""
+  for d in /sys/class/net/*; do
+    [ -e "$d" ] || continue
+    n=$(basename "$d")
+    [ "$n" = "lo" ] && continue
+    t=$(cat "$d/type" 2>/dev/null || echo 0)
+    [ "$t" = "1" ] || continue
+    case "$n" in
+      br-lan|docker*|veth*|dae*|tun*|tap*) continue ;;
+    esac
+    ETHS="$ETHS $n"
+  done
+  [ -n "$ETHS" ] && break
+  sleep 0.5
+done
+echo "ethernet interfaces:$ETHS"
+[ -z "$ETHS" ] && exit 0
+
+ip link add br-lan type bridge 2>/dev/null || true
+for n in $ETHS; do
+  ip link set dev "$n" up 2>/dev/null || true
+  ip link set dev "$n" master br-lan 2>/dev/null || true
+done
+ip link set dev br-lan up 2>/dev/null || true
+ip addr flush dev br-lan 2>/dev/null || true
+ip addr add 192.168.100.1/24 dev br-lan 2>/dev/null || true
+
+# 内网默认路由/转发开关，方便当软路由
+sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+ip link set dev br-lan up
