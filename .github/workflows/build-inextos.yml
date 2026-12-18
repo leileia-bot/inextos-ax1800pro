@@ -191,8 +191,8 @@ jobs:
                   };
               };
               configurations {
-                  default = "config-1";
-                  config-1 {
+                  default = "config@cp03-c2";
+                  config@cp03-c2 {
                       description = "iNextOS AX1800 Pro";
                       kernel = "kernel-1";
                       fdt = "fdt-1";
@@ -207,16 +207,39 @@ jobs:
           echo "kernel.itb bytes=$K"
           [ "$K" -lt 12582912 ] || { echo "内核 FIT 超过 12M 槽，需要裁剪/开启更强压缩"; exit 1; }
 
+      - name: Restore iNextOS image cache
+        id: inext-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: inext-cache/inext-src.img.xz
+          key: inextos-k50s-26.2.1-v1
+
       - name: Download iNextOS ARM64 image
         run: |
           set -e
-          curl -fL --retry 4 --retry-delay 3 -o inext-src.img.xz "$INEXT_SRC_URL"
-          xz -dc inext-src.img.xz > inext-src.img
-          rm -f inext-src.img.xz
+          mkdir -p inext-cache
+          if [ ! -s inext-cache/inext-src.img.xz ]; then
+            ok=0
+            for i in 1 2 3 4 5 6; do
+              echo "download attempt $i"
+              if curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 -o inext-cache/inext-src.img.xz "$INEXT_SRC_URL"; then ok=1; break; fi
+              sleep 10
+            done
+            [ "$ok" = 1 ] || { echo "ERROR: iNextOS 镜像下载失败"; exit 1; }
+          fi
+          ls -lh inext-cache/inext-src.img.xz
+          xz -dc inext-cache/inext-src.img.xz > inext-src.img
           ls -lh inext-src.img
           python3 scripts/extract-rootfs.py inext-src.img rootfs-src.ext4 rootfs
           rm -f inext-src.img
           ls -lh rootfs-src.ext4
+
+      - name: Save iNextOS image cache
+        if: steps.inext-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: inext-cache/inext-src.img.xz
+          key: inextos-k50s-26.2.1-v1
 
       - name: Prepare iNextOS rootfs
         run: |
