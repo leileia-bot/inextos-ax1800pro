@@ -57,9 +57,7 @@ jobs:
 
       - name: Add iNextOS kernel config
         run: |
-          python3 ../scripts/apply-kernel-config.py .
-          cd ..
-          # sanity values
+          python3 scripts/apply-kernel-config.py wrt
           grep -q '^CONFIG_EXT4_FS=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CMDLINE_FORCE=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CGROUPS=y' wrt/target/linux/generic/config-6.12
