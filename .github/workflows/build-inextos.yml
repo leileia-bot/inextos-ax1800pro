@@ -141,6 +141,11 @@ jobs:
           if [ -d "$TARGET_DIR/lib/firmware" ]; then
             cp -a "$TARGET_DIR/lib/firmware/." stage/firmware/
           fi
+          BOARD=$(find wrt/build_dir -type f -name 'board-jdcloud_re-ss-01.*' | head -1)
+          echo "BOARD=$BOARD"
+          [ -n "$BOARD" ] && [ -f "$BOARD" ] || { echo "ERROR: 找不到 ipq-wifi board 文件"; exit 1; }
+          mkdir -p stage/firmware/ath11k/IPQ6018/hw1.0
+          cp -f "$BOARD" stage/firmware/ath11k/IPQ6018/hw1.0/board-2.bin
           echo "=== module files ==="
           find stage/modules -name '*.ko' | sed 's#.*/##' | sort | head -120 || true
           echo "=== firmware files ==="
@@ -229,10 +234,10 @@ jobs:
             var/lib/apt var/lib/dpkg var/cache root/.cache; do
             sudo rm -rf "$MNT/$d"
           done
-          sudo mkdir -p "$MNT/lib/modules" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
+          sudo mkdir -p "$MNT/lib/modules/6.12.120" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
 
           # 拷贝新内核模块、固件与 modules-load
-          sudo cp -a stage/modules/. "$MNT/lib/modules/"
+          sudo cp -a stage/modules/. "$MNT/lib/modules/6.12.120/"
           sudo cp -a stage/firmware/. "$MNT/lib/firmware/"
           sudo cp stage/modules-load.txt "$MNT/etc/modules-load.d/openwrt.conf"
 
