@@ -3,11 +3,13 @@
 set -u
 ART=/dev/mmcblk0p15
 DIR=/lib/firmware/ath11k/IPQ6018/hw1.0
+FLAT=/lib/firmware/IPQ6018
 OUT="$DIR/cal-ahb-c000000.wifi.bin"
-mkdir -p "$DIR"
+mkdir -p "$DIR" "$FLAT"
 if [ -b "$ART" ]; then
   dd if="$ART" of="$OUT" bs=4096 skip=1 count=16 status=none || true
-  chmod 644 "$OUT" 2>/dev/null || true
+  cp -f "$OUT" "$FLAT/cal-ahb-c000000.wifi.bin" 2>/dev/null || true
+  chmod 644 "$OUT" "$FLAT/cal-ahb-c000000.wifi.bin" 2>/dev/null || true
   echo "ART calibration extracted: $(ls -l "$OUT" 2>/dev/null)"
 else
   echo "WARN: $ART not found"

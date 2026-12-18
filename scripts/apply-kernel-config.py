@@ -66,6 +66,22 @@ OPTS = {
     "CONFIG_INET_DIAG": "y",
     "CONFIG_NETLINK_DIAG": "y",
     "CONFIG_PACKET_DIAG": "y",
+    # 下面这些符号在打开 CGROUPS/NAMESPACES/DIAG 后会变成可配置项，
+    # 必须显式给出取值，否则内核 syncconfig 在非交互构建里直接失败。
+    "CONFIG_MEMCG_V1": "n",
+    "CONFIG_BLK_CGROUP": "n",
+    "CONFIG_RT_GROUP_SCHED": "n",
+    "CONFIG_CGROUP_RDMA": "n",
+    "CONFIG_CPUSETS_V1": "n",
+    "CONFIG_PROC_PID_CPUSET": "n",
+    "CONFIG_CGROUP_DEBUG": "n",
+    "CONFIG_INITRAMFS_FORCE": "n",
+    "CONFIG_INET_RAW_DIAG": "n",
+    "CONFIG_INET_DIAG_DESTROY": "n",
+    "CONFIG_NET_CLS_CGROUP": "n",
+    "CONFIG_CGROUP_NET_PRIO": "n",
+    "CONFIG_CGROUP_NET_CLASSID": "n",
+    "CONFIG_FRAME_WARN": "2048",
 }
 
 
@@ -87,7 +103,7 @@ def main() -> int:
         out.append("")
         out.append("# ==== iNextOS AX1800 Pro Debian/systemd requirements ====")
         for k, v in OPTS.items():
-            out.append(f"{k}={v}")
+            out.append(f"# {k} is not set" if v == "n" else f"{k}={v}")
         cfg.write_text("\n".join(out) + "\n")
         print(f"updated {cfg} (+{len(OPTS)})")
     return 0

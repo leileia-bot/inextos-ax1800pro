@@ -230,6 +230,25 @@ jobs:
           sudo cp -a stage/firmware/. "$MNT/lib/firmware/"
           sudo cp stage/modules-load.txt "$MNT/etc/modules-load.d/openwrt.conf"
 
+          # OpenWrt 的 ath11k-firmware 把固件平铺在 /lib/firmware/IPQ6018，
+          # 而 ipq-wifi 把 board-2.bin 装在 /lib/firmware/ath11k/IPQ6018/hw1.0。
+          # 两种路径都补齐，并用 ipq-wifi 的 board-2.bin 覆盖旧位置，确保 WiFi 校准生效。
+          NESTED="$MNT/lib/firmware/ath11k/IPQ6018/hw1.0"
+          FLAT="$MNT/lib/firmware/IPQ6018"
+          if [ -d "$FLAT" ]; then
+            sudo mkdir -p "$NESTED"
+            for f in "$FLAT"/*; do
+              [ -e "$f" ] || continue
+              b=$(basename "$f")
+              [ "$b" = "board-2.bin" ] && continue
+              [ -e "$NESTED/$b" ] || sudo cp -a "$f" "$NESTED/$b"
+            done
+          fi
+          if [ -f "$NESTED/board-2.bin" ]; then
+            sudo mkdir -p "$FLAT"
+            sudo cp -f "$NESTED/board-2.bin" "$FLAT/board-2.bin"
+          fi
+
           # overlay
           sudo cp -a files/rootfs/. "$MNT/"
           sudo cp scripts/install-to-emmc.sh "$MNT/root/install-to-emmc.sh"

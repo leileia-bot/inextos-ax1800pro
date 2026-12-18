@@ -24,6 +24,8 @@ done
 echo "ethernet interfaces:$ETHS"
 [ -z "$ETHS" ] && exit 0
 
+modprobe bridge 2>/dev/null || true
+modprobe br_netfilter 2>/dev/null || true
 ip link add br-lan type bridge 2>/dev/null || true
 for n in $ETHS; do
   ip link set dev "$n" up 2>/dev/null || true
