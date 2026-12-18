@@ -124,7 +124,7 @@ jobs:
         run: |
           set -e
           mkdir -p stage
-          IMAGE=$(find wrt/build_dir -path '*linux-6.12.120/arch/arm64/boot/Image' -type f | head -1)
+          IMAGE=$(find wrt/build_dir -path '*/linux-qualcommax_ipq60xx/Image' -type f | head -1)
           DTB=$(find wrt/build_dir -name 'image-ipq6000-re-ss-01.dtb' -o -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
           TARGET_DIR=$(echo wrt/build_dir/target-*/root.orig-qualcommax | awk '{print $1}')
           if [ ! -d "$TARGET_DIR/lib/modules/6.12.120" ]; then
@@ -136,6 +136,7 @@ jobs:
           echo "MODDIR=$MODDIR"
           echo "TARGET_DIR=$TARGET_DIR"
           [ -n "$IMAGE" ] && [ -f "$IMAGE" ]
+          if grep -aq "TRAILER!!!" "$IMAGE"; then echo "ERROR: 收集到的是内嵌 initramfs 的内核"; exit 1; fi
           [ -n "$DTB" ] && [ -f "$DTB" ]
           [ -n "$MODDIR" ] && [ -d "$MODDIR" ]
           NKO=$(find "$MODDIR" -name '*.ko' | wc -l)
