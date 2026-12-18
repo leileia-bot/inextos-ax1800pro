@@ -54,6 +54,10 @@ jobs:
           [ -f target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts ]
           grep -q 'define Device/jdcloud_re-ss-01' target/linux/qualcommax/image/ipq60xx.mk
           grep -qx 'LINUX_VERSION-6.12 = .120' target/linux/generic/kernel-6.12
+          DTS=target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts
+          grep -A4 '^&dp5 {' "$DTS" | grep -q 'label = "lan1";'
+          grep -A4 '^&dp4 {' "$DTS" | grep -q 'label = "wan";'
+          echo "port mapping OK (physical WAN = lan1, LAN = lan2/lan3/wan)"
 
       - name: Add iNextOS kernel config
         run: |
@@ -345,6 +349,21 @@ jobs:
           sudo cp scripts/install-to-emmc.sh "$MNT/root/install-to-emmc.sh"
           sudo chmod +x "$MNT/root/install-to-emmc.sh"
 
+          # SSH：预置 host key 并确保 ssh.service 开机自启（root 密码在下面设为 root）
+          SSHDIR="$MNT/etc/ssh"
+          sudo mkdir -p "$SSHDIR" "$MNT/etc/systemd/system/multi-user.target.wants"
+          for t in rsa ecdsa ed25519; do
+            if [ ! -s "$SSHDIR/ssh_host_${t}_key" ]; then
+              sudo ssh-keygen -q -t "$t" -N '' -C "root@inextos-ax1800pro" -f "$SSHDIR/ssh_host_${t}_key"
+            fi
+            sudo chmod 600 "$SSHDIR/ssh_host_${t}_key"
+            sudo chmod 644 "$SSHDIR/ssh_host_${t}_key.pub"
+          done
+          sudo ln -sfn /usr/lib/systemd/system/ssh.service "$MNT/etc/systemd/system/multi-user.target.wants/ssh.service"
+          sudo rm -f "$MNT/etc/ssh/sshd_not_to_be_run"
+          for t in rsa ecdsa ed25519; do sudo test -s "$SSHDIR/ssh_host_${t}_key"; done
+          echo "SSH host keys and ssh.service enablement OK"
+
           # 关闭 iStoreNext 首次网络覆盖脚本，改由我们的 bridge 服务接管
           sudo find "$MNT/etc/systemd/system" -name '*istorenext-init-network*' -delete || true
           printf '#!/bin/sh\nexit 0\n' | sudo tee "$MNT/usr/lib/istorenext/istorenext-init-network" >/dev/null
@@ -383,6 +402,13 @@ jobs:
           echo "modules.dep lines: $(sudo wc -l < "$MODDIR/modules.dep")"
           test -d "$MNT/lib/modules/6.12.120"
           test -f "$MNT/lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin" || { echo "ERROR: missing ath11k board-2.bin"; find "$MNT/lib/firmware" -maxdepth 4 -type f | head -50; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi" || { echo "ERROR: missing wifi init script"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi-seed" || { echo "ERROR: missing wifi seed script"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi.service" || { echo "ERROR: wifi service not enabled"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi-seed.service" || { echo "ERROR: wifi seed service not enabled"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/ssh.service" || { echo "ERROR: ssh service not enabled"; exit 1; }
+          grep -q '192.168.1.1/24' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: LAN IP not 192.168.1.1"; exit 1; }
+          ! grep -q '192.168.100.1' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: stale 192.168.100.1 in network script"; exit 1; }
           echo "rootfs prepared; size:"
           sudo du -sh "$MNT"
 
@@ -418,8 +444,10 @@ jobs:
           NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
           - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p18 ext4）
           - 根文件系统：iNextOS ARM64 rootfs（裁剪 rk35xx 模块/固件/Chromium，保留 iNextOS/roceos 主程序）
-          - 首次启动管理地址：http://192.168.100.1（可先给电脑设静态 192.168.100.2/24）
-          - root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
+          - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
+          - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
+          - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
+          - WiFi：ath11k 驱动/ART 校准/固件已内置，首次启动预置并启用 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678（可在 Web WiFi 管理里修改）
           - 需要在已刷 OpenWrt + 2G GPT 的亚瑟上运行 install-to-emmc.sh；刷前备份 ART，刷坏可用 OpenWrt initramfs 恢复。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
           gh release create "$RELEASE_TAG" release/* \

@@ -1,44 +1,39 @@
 #!/bin/bash
-# 亚瑟 AX1800 Pro 网络启动脚本：把所有以太网口加入 br-lan，固定管理地址 192.168.100.1
+# 亚瑟 AX1800 Pro 有线网络启动脚本。
+# DTS 把物理 WAN 口映射为 lan1（对齐 iNextOS 默认 WAN=lan1），
+# 物理 LAN 口为 lan2 / lan3 / wan；这里只桥接这三个 LAN 口，绝不能把 lan1 或无线网卡加进 br-lan。
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# 主动加载亚瑟有线网卡依赖模块
 modprobe qca_ssdk 2>/dev/null || true
 modprobe qca_nss_dp 2>/dev/null || true
 
-# 等网络设备/驱动出现（最多 15 秒）
-ETHS=""
-for _ in $(seq 1 30); do
-  ETHS=""
-  for d in /sys/class/net/*; do
-    [ -e "$d" ] || continue
-    n=$(basename "$d")
-    [ "$n" = "lo" ] && continue
-    t=$(cat "$d/type" 2>/dev/null || echo 0)
-    [ "$t" = "1" ] || continue
-    case "$n" in
-      br-lan|docker*|veth*|dae*|tun*|tap*) continue ;;
-    esac
-    ETHS="$ETHS $n"
-  done
-  [ -n "$ETHS" ] && break
-  sleep 0.5
+# 等有线网口出现（最多 15 秒）
+for _ in $(seq 1 60); do
+  [ -e /sys/class/net/lan2 ] && [ -e /sys/class/net/lan3 ] && [ -e /sys/class/net/wan ] && break
+  sleep 0.25
 done
-echo "ethernet interfaces:$ETHS"
-[ -z "$ETHS" ] && exit 0
 
 modprobe bridge 2>/dev/null || true
 modprobe br_netfilter 2>/dev/null || true
+
 ip link add br-lan type bridge 2>/dev/null || true
-for n in $ETHS; do
+ip link set dev br-lan up 2>/dev/null || true
+
+# WAN(lan1) 也要拉起来，供 iNextOS 的 WAN DHCP/PPPoE 使用
+for n in lan1 lan2 lan3 wan; do
+  [ -e "/sys/class/net/$n" ] || continue
   ip link set dev "$n" up 2>/dev/null || true
+done
+
+# 仅物理 LAN 口加入 br-lan
+for n in lan2 lan3 wan; do
+  [ -e "/sys/class/net/$n" ] || continue
   ip link set dev "$n" master br-lan 2>/dev/null || true
 done
-ip link set dev br-lan up 2>/dev/null || true
-ip addr flush dev br-lan 2>/dev/null || true
-ip addr add 192.168.100.1/24 dev br-lan 2>/dev/null || true
 
-# 内网默认路由/转发开关，方便当软路由
+ip addr flush dev br-lan 2>/dev/null || true
+ip addr add 192.168.1.1/24 dev br-lan 2>/dev/null || true
+
 sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
 ip link set dev br-lan up
