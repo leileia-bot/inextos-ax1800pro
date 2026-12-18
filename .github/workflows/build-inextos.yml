@@ -9,8 +9,7 @@ permissions:
   contents: write
 
 env:
-  OPENWRT_REPO: https://github.com/openwrt/openwrt.git
-  OPENWRT_BRANCH: openwrt-25.12
+  OPENWRT_COMMIT: 2fa1fee6cd6571709cd443284c26224ff496ecfd
   INEXT_SRC_URL: http://my.tmos.cn:11880/api/v1/s/5729e5be/download/iNextOSA_26.2.1_K50s_trixie_vendor_6.1.115_minimal.img.xz
 
 jobs:
@@ -39,17 +38,18 @@ jobs:
 
       - name: Clone OpenWrt 25.12
         run: |
-          git clone --depth=1 --single-branch -b "$OPENWRT_BRANCH" "$OPENWRT_REPO" ./wrt
-          cd wrt
-          git rev-parse HEAD > ../openwrt-commit.txt
+          curl -fL "https://github.com/openwrt/openwrt/archive/${OPENWRT_COMMIT}.tar.gz" -o /tmp/openwrt.tar.gz
+          mkdir -p wrt
+          tar -xzf /tmp/openwrt.tar.gz --strip-components=1 -C wrt
+          echo "$OPENWRT_COMMIT" > openwrt-commit.txt
+          test -f wrt/target/linux/generic/kernel-6.12
 
       - name: Apply board patches
         run: |
           cd wrt
           for p in ../patches/25.12/*.patch; do
             echo "== apply $p"
-            git apply --check "$p"
-            git apply "$p"
+            patch -p1 --forward --batch < "$p"
           done
           [ -f target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts ]
           grep -q 'define Device/jdcloud_re-ss-01' target/linux/qualcommax/image/ipq60xx.mk
