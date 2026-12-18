@@ -79,11 +79,14 @@ jobs:
           CONFIG_PACKAGE_kmod-veth=y
           CONFIG_PACKAGE_kmod-tun=y
           CONFIG_PACKAGE_kmod-br-netfilter=y
+          CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE=y
+          # CONFIG_KERNEL_CC_OPTIMIZE_FOR_PERFORMANCE is not set
           CONFIG_CCACHE=y
           EOF
           cd wrt
           make defconfig -j"$(nproc)"
           grep -E 'CONFIG_TARGET_qualcommax_ipq60xx_DEVICE_jdcloud_re-ss-01=y|CONFIG_PACKAGE_kmod-qca-nss-dp=y|CONFIG_PACKAGE_kmod-ath11k-ahb=y|CONFIG_PACKAGE_ath11k-firmware-ipq6018=y' .config || true
+          grep -q '^CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE=y' .config || { echo 'ERROR: OpenWrt 配置未启用 KERNEL_CC_OPTIMIZE_FOR_SIZE'; exit 1; }
 
       - name: Restore build cache
         uses: actions/cache/restore@v4
@@ -100,10 +103,10 @@ jobs:
       - name: Build OpenWrt kernel and modules
         run: |
           cd wrt
-          make -j"$(nproc)" V=w KCFLAGS="-Os"
+          make -j"$(nproc)" V=w
           KC=$(find build_dir -path '*linux-6.12.120/.config' | head -1)
           echo "=== final kernel config check ($KC) ==="
-          grep -E '^(# )?CONFIG_(CC_OPTIMIZE|DEBUG_KERNEL|BPF_JIT|FANOTIFY_ACCESS_PERMISSIONS|MTD)($| )' "$KC" | head -20 || true
+          grep -E '^(# )?CONFIG_(CC_OPTIMIZE[A-Z_]*|DEBUG_KERNEL|BPF_JIT|FANOTIFY_ACCESS_PERMISSIONS|MTD)(=| is not set|$)' "$KC" | head -20 || true
           grep -q '^CONFIG_CC_OPTIMIZE_FOR_SIZE=y' "$KC" || { echo "ERROR: 内核未启用 -Os"; exit 1; }
 
       - name: Save build cache
