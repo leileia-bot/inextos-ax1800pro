@@ -81,6 +81,41 @@ jobs:
           CONFIG_PACKAGE_kmod-br-netfilter=y
           CONFIG_KERNEL_CC_OPTIMIZE_FOR_SIZE=y
           # CONFIG_KERNEL_CC_OPTIMIZE_FOR_PERFORMANCE is not set
+          # OpenWrt 的 KERNEL_* 包装项会在 .config.target 尾部覆盖同名内核选项，
+          # 这些必须显式置 y，否则 systemd 挂载 devtmpfs 会报 ENODEV。
+          CONFIG_KERNEL_DEVTMPFS=y
+          CONFIG_KERNEL_DEVTMPFS_MOUNT=y
+          CONFIG_KERNEL_CGROUPS=y
+          CONFIG_KERNEL_CGROUP_FREEZER=y
+          CONFIG_KERNEL_CGROUP_DEVICE=y
+          CONFIG_KERNEL_CGROUP_PIDS=y
+          CONFIG_KERNEL_CGROUP_CPUACCT=y
+          CONFIG_KERNEL_CGROUP_BPF=y
+          CONFIG_KERNEL_CGROUP_SCHED=y
+          CONFIG_KERNEL_FAIR_GROUP_SCHED=y
+          CONFIG_KERNEL_CFS_BANDWIDTH=y
+          CONFIG_KERNEL_CPUSETS=y
+          CONFIG_KERNEL_MEMCG=y
+          CONFIG_KERNEL_NAMESPACES=y
+          CONFIG_KERNEL_UTS_NS=y
+          CONFIG_KERNEL_IPC_NS=y
+          CONFIG_KERNEL_USER_NS=y
+          CONFIG_KERNEL_PID_NS=y
+          CONFIG_KERNEL_NET_NS=y
+          CONFIG_KERNEL_SECCOMP=y
+          CONFIG_KERNEL_SECCOMP_FILTER=y
+          CONFIG_KERNEL_AIO=y
+          CONFIG_KERNEL_FHANDLE=y
+          CONFIG_KERNEL_FANOTIFY=y
+          CONFIG_KERNEL_POSIX_MQUEUE=y
+          CONFIG_KERNEL_KEYS=y
+          CONFIG_KERNEL_EXT4_FS_POSIX_ACL=y
+          CONFIG_KERNEL_TMPFS_POSIX_ACL=y
+          CONFIG_KERNEL_EXT4_FS_SECURITY=y
+          # CONFIG_KERNEL_MEMCG_V1 is not set
+          # CONFIG_KERNEL_CPUSETS_V1 is not set
+          # CONFIG_KERNEL_CGROUP_RDMA is not set
+          # CONFIG_KERNEL_CGROUP_DEBUG is not set
           CONFIG_CCACHE=y
           EOF
           cd wrt
@@ -108,6 +143,15 @@ jobs:
           echo "=== final kernel config check ($KC) ==="
           grep -E '^(# )?CONFIG_(CC_OPTIMIZE[A-Z_]*|DEBUG_KERNEL|BPF_JIT|FANOTIFY_ACCESS_PERMISSIONS|MTD)(=| is not set|$)' "$KC" | head -20 || true
           grep -q '^CONFIG_CC_OPTIMIZE_FOR_SIZE=y' "$KC" || { echo "ERROR: 内核未启用 -Os"; exit 1; }
+          grep -q '^CONFIG_DEVTMPFS=y' "$KC" || { echo "ERROR: 内核未启用 DEVTMPFS"; exit 1; }
+          grep -q '^CONFIG_DEVTMPFS_MOUNT=y' "$KC" || { echo "ERROR: 内核未启用 DEVTMPFS_MOUNT"; exit 1; }
+          grep -q '^CONFIG_CGROUPS=y' "$KC" || { echo "ERROR: 内核未启用 CGROUPS"; exit 1; }
+          grep -q '^CONFIG_CGROUP_FREEZER=y' "$KC" || { echo "ERROR: 内核未启用 CGROUP_FREEZER"; exit 1; }
+          grep -q '^CONFIG_CGROUP_DEVICE=y' "$KC" || { echo "ERROR: 内核未启用 CGROUP_DEVICE"; exit 1; }
+          grep -q '^CONFIG_NAMESPACES=y' "$KC" || { echo "ERROR: 内核未启用 NAMESPACES"; exit 1; }
+          grep -q '^CONFIG_SECCOMP=y' "$KC" || { echo "ERROR: 内核未启用 SECCOMP"; exit 1; }
+          echo "=== devtmpfs config ==="
+          grep -E '^(# )?CONFIG_(DEVTMPFS|DEVTMPFS_MOUNT|DEVTMPFS_SAFE|CGROUP_FREEZER|CGROUP_DEVICE|CGROUP_BPF|MEMCG)(=| is not set)' "$KC"
 
       - name: Save build cache
         if: always()
