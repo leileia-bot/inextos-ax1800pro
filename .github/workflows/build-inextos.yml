@@ -118,7 +118,7 @@ jobs:
           set -e
           mkdir -p stage
           IMAGE=$(find wrt/build_dir -path '*linux-6.12.120/arch/arm64/boot/Image' -type f | head -1)
-          DTB=$(find wrt/build_dir -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
+          DTB=$(find wrt/build_dir -name 'image-ipq6000-re-ss-01.dtb' -o -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
           MODDIR=$(find wrt/build_dir wrt/staging_dir -type d -path '*/lib/modules/6.12.120' | head -1)
           TARGET_DIR="${MODDIR%/lib/modules/6.12.120}"
           echo "IMAGE=$IMAGE"
