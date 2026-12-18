@@ -29,7 +29,7 @@ iNextOS ARM64（iNextOSA 26.2.1 / Debian 13 trixie）移植到京东云亚瑟 AX
 sh install-to-emmc.sh /path/to/inextos-kernel.itb /path/to/inextos-rootfs-ax1800pro.ext4.xz
 ```
 
-脚本会把内核写到 p16/p17，rootfs 写到 p18 后自动重启。
+脚本会把内核写到主内核槽 p16，rootfs 写到 p18 后自动重启（p17 若不足 12MiB 会自动跳过）。
 
 ## 首次启动
 

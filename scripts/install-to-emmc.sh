@@ -1,11 +1,11 @@
 #!/bin/sh
 # 在已刷好 OpenWrt（带第三方 U-Boot / 2G GPT 分区表）的亚瑟 AX1800 Pro 上执行：
 #   sh install-to-emmc.sh /path/to/inextos-kernel.itb /path/to/inextos-rootfs.ext4.xz
-# 把 iNextOS 内核写到 HLOS/HLOS_1 (p16/p17)，rootfs 写到 rootfs (p18)。
+# 内核写入主内核槽 HLOS (p16)；旧 GPT 的 HLOS_1 (p17) 只有 6MiB，放不下 11MB 内核则跳过。
 set -eu
 
 KERNEL="${1:-/tmp/inextos-kernel.itb}"
-ROOTFS="${2:-/tmp/inextos-rootfs.ext4.xz}"
+ROOTFS="${2:-/tmp/inextos-rootfs-ax1800pro.ext4.xz}"
 
 [ "$(id -u)" = "0" ] || { echo "请用 root 执行"; exit 1; }
 [ -f "$KERNEL" ] || { echo "找不到内核: $KERNEL"; exit 1; }
@@ -13,16 +13,19 @@ ROOTFS="${2:-/tmp/inextos-rootfs.ext4.xz}"
 
 dev_size() { cat "/sys/class/block/$1/size" 2>/dev/null || echo 0; }
 
-for p in mmcblk0p15 mmcblk0p16 mmcblk0p17 mmcblk0p18; do
+for p in mmcblk0p15 mmcblk0p16 mmcblk0p18; do
   [ -b "/dev/$p" ] || { echo "缺少分区 /dev/$p，请确认 GPT 是 AX1800Pro 2G rootfs 模板"; exit 1; }
 done
 
 KSIZE=$(wc -c < "$KERNEL")
-for p in mmcblk0p16 mmcblk0p17; do
-  PSZ=$(( $(dev_size "$p") * 512 ))
-  echo "$p 大小: $PSZ bytes, 内核: $KSIZE bytes"
-  [ "$PSZ" -ge "$KSIZE" ] || { echo "错误: $p 分区小于内核文件，先确认 GPT/内核槽大小"; exit 1; }
-done
+PSZ16=$(( $(dev_size mmcblk0p16) * 512 ))
+echo "mmcblk0p16 大小: $PSZ16 bytes, 内核: $KSIZE bytes"
+[ "$PSZ16" -ge "$KSIZE" ] || { echo "错误: mmcblk0p16 主内核槽小于内核文件"; exit 1; }
+
+if [ -b /dev/mmcblk0p17 ]; then
+  PSZ17=$(( $(dev_size mmcblk0p17) * 512 ))
+  echo "mmcblk0p17 大小: $PSZ17 bytes"
+fi
 
 RSZ=$(( $(dev_size mmcblk0p18) * 512 ))
 echo "mmcblk0p18 rootfs 分区大小: $RSZ bytes"
@@ -30,14 +33,23 @@ if [ "$RSZ" -lt $((1800 * 1024 * 1024)) ]; then
   echo "错误: rootfs 分区小于 1800MiB，请先刷 gpt-AX1800Pro-rootfs2048M.bin"; exit 1
 fi
 
-echo "== 写内核到 p16 + p17 =="
+echo "== 写内核到 p16（主内核槽）=="
 dd if="$KERNEL" of=/dev/mmcblk0p16 bs=4M conv=fsync
-dd if="$KERNEL" of=/dev/mmcblk0p17 bs=4M conv=fsync
+
+if [ -b /dev/mmcblk0p17 ]; then
+  PSZ17=$(( $(dev_size mmcblk0p17) * 512 ))
+  if [ "$PSZ17" -ge "$KSIZE" ]; then
+    echo "== p17 空间足够，同步写入内核 =="
+    dd if="$KERNEL" of=/dev/mmcblk0p17 bs=4M conv=fsync
+  else
+    echo "== p17 仅 ${PSZ17} bytes，小于内核 ${KSIZE} bytes，跳过（保留原备份槽）=="
+  fi
+fi
 
 echo "== 写 rootfs 到 p18 =="
 case "$ROOTFS" in
   *.xz)
-    command -v xz >/dev/null 2>&1 || { echo "缺少 xz，请先 opkg/apk 安装 xz-utils 或在电脑解压后传 rootfs.ext4"; exit 1; }
+    command -v xz >/dev/null 2>&1 || { echo "缺少 xz，请先 apk add xz 或在电脑解压后传 rootfs.ext4"; exit 1; }
     xz -dc "$ROOTFS" | dd of=/dev/mmcblk0p18 bs=4M conv=fsync
     ;;
   *)
