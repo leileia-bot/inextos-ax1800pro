@@ -1,0 +1,9 @@
+diff --git a/target/linux/generic/kernel-6.12 b/target/linux/generic/kernel-6.12
+index c1caf82..47f9190 100644
+--- a/target/linux/generic/kernel-6.12
++++ b/target/linux/generic/kernel-6.12
+@@ -1,2 +1,2 @@
+-LINUX_VERSION-6.12 = .121
+-LINUX_KERNEL_HASH-6.12.121 = 7b2d2012e6ec4014dd5c4762100e110bc48ee03852ca687afde8a21e85d62608
++LINUX_VERSION-6.12 = .120
++LINUX_KERNEL_HASH-6.12.120 = 00cef364529fbbb19aa0b69b28292af615d60d395caff411c76c753e3292ac24
