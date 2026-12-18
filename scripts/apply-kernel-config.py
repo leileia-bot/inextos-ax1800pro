@@ -14,6 +14,13 @@ OPTS = {
     "CONFIG_EXT4_FS": "y",
     "CONFIG_EXT4_FS_POSIX_ACL": "y",
     "CONFIG_EXT4_FS_SECURITY": "y",
+    # 压缩 FIT 使用 U-Boot 普遍支持的 gzip；用 -Os 压进 12MiB 内核槽
+    "CONFIG_CC_OPTIMIZE_FOR_SIZE": "y",
+    "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE": "n",
+    "CONFIG_DEBUG_KERNEL": "n",
+    "CONFIG_DEBUG_INFO": "n",
+    "CONFIG_BPF_JIT": "n",
+    "CONFIG_FANOTIFY_ACCESS_PERMISSIONS": "n",
     "CONFIG_EFI_PARTITION": "y",
     "CONFIG_MSDOS_PARTITION": "y",
     "CONFIG_BLK_DEV_INITRD": "y",

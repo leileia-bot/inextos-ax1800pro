@@ -151,19 +151,14 @@ jobs:
           echo "=== firmware files ==="
           find stage/firmware -type f | sed 's#.*/##' | sort | head -80 || true
           # 从 OpenWrt modules.d 生成 modules-load 列表
-          {
-            printf '%s\n' qca_nss_dp qca_ssdk ath11k_ahb ath11k
-            if [ -d "$TARGET_DIR/etc/modules.d" ]; then
-              cat "$TARGET_DIR/etc/modules.d/"* 2>/dev/null || true
-            fi
-          } | sed 's/#.*//' | awk 'NF==1 {print $1}' | sort -u > stage/modules-load.txt
+          printf '%s\n' qca_nss_dp qca_ssdk dwc3_qcom xhci_plat_hcd ath11k_ahb ath11k > stage/modules-load.txt
           echo "=== modules-load ==="; cat stage/modules-load.txt || true
 
       - name: Build FIT kernel
         run: |
           set -e
           cd stage
-          lzma -9 -c Image > Image.lzma
+          gzip -9 -n -c Image > Image.gz
           cat > kernel.its <<'EOF'
           /dts-v1/;
           / {
@@ -172,11 +167,11 @@ jobs:
               images {
                   kernel-1 {
                       description = "Linux 6.12.120 iNextOS";
-                      data = /incbin/("Image.lzma");
+                      data = /incbin/("Image.gz");
                       type = "kernel";
                       arch = "arm64";
                       os = "linux";
-                      compression = "lzma";
+                      compression = "gzip";
                       load = <0x41000000>;
                       entry = <0x41000000>;
                       hash-1 { algo = "sha256"; };
