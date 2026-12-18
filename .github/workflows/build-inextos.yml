@@ -311,7 +311,19 @@ jobs:
           PY
 
           # 确保模块依赖和关键文件存在
+          MODDIR="$MNT/lib/modules/6.12.120"
+          sudo touch "$MODDIR/modules.order"
+          # OpenWrt 的 modules.builtin(.modinfo) 只写文件名，主机 depmod 要求带相对路径
+          if [ -f "$MODDIR/modules.builtin" ]; then
+            sudo sed -i -E 's#^([^/[:space:]].*\.ko)$#kernel/\1#' "$MODDIR/modules.builtin"
+          fi
+          if [ -f "$MODDIR/modules.builtin.modinfo" ]; then
+            sudo sed -i -E 's#^([^/:[:space:]].*\.ko):#kernel/\1:#' "$MODDIR/modules.builtin.modinfo"
+          fi
           sudo depmod -a -b "$MNT" 6.12.120
+          sudo test -s "$MODDIR/modules.dep"
+          sudo grep -q 'ath11k_ahb\.ko' "$MODDIR/modules.dep" || { echo "ERROR: modules.dep 缺少 ath11k_ahb"; exit 1; }
+          echo "modules.dep lines: $(sudo wc -l < "$MODDIR/modules.dep")"
           test -d "$MNT/lib/modules/6.12.120"
           test -f "$MNT/lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin" || { echo "ERROR: missing ath11k board-2.bin"; find "$MNT/lib/firmware" -maxdepth 4 -type f | head -50; exit 1; }
           echo "rootfs prepared; size:"
