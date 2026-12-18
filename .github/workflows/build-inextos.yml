@@ -119,8 +119,11 @@ jobs:
           mkdir -p stage
           IMAGE=$(find wrt/build_dir -path '*linux-6.12.120/arch/arm64/boot/Image' -type f | head -1)
           DTB=$(find wrt/build_dir -name 'image-ipq6000-re-ss-01.dtb' -o -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
-          MODDIR=$(find wrt/build_dir wrt/staging_dir -type d -path '*/lib/modules/6.12.120' | head -1)
-          TARGET_DIR="${MODDIR%/lib/modules/6.12.120}"
+          TARGET_DIR=$(echo wrt/build_dir/target-*/root.orig-qualcommax | awk '{print $1}')
+          if [ ! -d "$TARGET_DIR/lib/modules/6.12.120" ]; then
+            TARGET_DIR=$(find wrt/build_dir -type d -path '*/root*-qualcommax' | head -1)
+          fi
+          MODDIR="$TARGET_DIR/lib/modules/6.12.120"
           echo "IMAGE=$IMAGE"
           echo "DTB=$DTB"
           echo "MODDIR=$MODDIR"
@@ -128,6 +131,9 @@ jobs:
           [ -n "$IMAGE" ] && [ -f "$IMAGE" ]
           [ -n "$DTB" ] && [ -f "$DTB" ]
           [ -n "$MODDIR" ] && [ -d "$MODDIR" ]
+          NKO=$(find "$MODDIR" -name '*.ko' | wc -l)
+          echo "module count: $NKO"
+          [ "$NKO" -ge 50 ] || { echo "ERROR: 收集到的内核模块过少 ($NKO)"; exit 1; }
           cp "$IMAGE" stage/Image
           cp "$DTB" stage/ipq6000-re-ss-01.dtb
           mkdir -p stage/modules stage/firmware
@@ -152,7 +158,7 @@ jobs:
         run: |
           set -e
           cd stage
-          gzip -9 -n -c Image > Image.gz
+          lzma -9 -c Image > Image.lzma
           cat > kernel.its <<'EOF'
           /dts-v1/;
           / {
@@ -161,11 +167,11 @@ jobs:
               images {
                   kernel-1 {
                       description = "Linux 6.12.120 iNextOS";
-                      data = /incbin/("Image.gz");
+                      data = /incbin/("Image.lzma");
                       type = "kernel";
                       arch = "arm64";
                       os = "linux";
-                      compression = "gzip";
+                      compression = "lzma";
                       load = <0x41000000>;
                       entry = <0x41000000>;
                       hash-1 { algo = "sha256"; };
