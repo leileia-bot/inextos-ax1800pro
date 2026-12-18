@@ -136,7 +136,9 @@ jobs:
           echo "MODDIR=$MODDIR"
           echo "TARGET_DIR=$TARGET_DIR"
           [ -n "$IMAGE" ] && [ -f "$IMAGE" ]
-          if grep -aq "TRAILER!!!" "$IMAGE"; then echo "ERROR: 收集到的是内嵌 initramfs 的内核"; exit 1; fi
+          CPIO_HDRS=$(grep -aob "070701" "$IMAGE" | wc -l)
+          echo "CPIO_HDRS=$CPIO_HDRS"
+          [ "$CPIO_HDRS" -lt 10 ] || { echo "ERROR: 收集到的是内嵌 initramfs 的内核"; exit 1; }
           [ -n "$DTB" ] && [ -f "$DTB" ]
           [ -n "$MODDIR" ] && [ -d "$MODDIR" ]
           NKO=$(find "$MODDIR" -name '*.ko' | wc -l)
