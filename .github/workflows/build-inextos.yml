@@ -100,7 +100,11 @@ jobs:
       - name: Build OpenWrt kernel and modules
         run: |
           cd wrt
-          make -j"$(nproc)" V=w
+          make -j"$(nproc)" V=w KCFLAGS="-Os"
+          KC=$(find build_dir -path '*linux-6.12.120/.config' | head -1)
+          echo "=== final kernel config check ($KC) ==="
+          grep -E '^(# )?CONFIG_(CC_OPTIMIZE|DEBUG_KERNEL|BPF_JIT|FANOTIFY_ACCESS_PERMISSIONS|MTD)($| )' "$KC" | head -20 || true
+          grep -q '^CONFIG_CC_OPTIMIZE_FOR_SIZE=y' "$KC" || { echo "ERROR: 内核未启用 -Os"; exit 1; }
 
       - name: Save build cache
         if: always()
@@ -158,7 +162,15 @@ jobs:
         run: |
           set -e
           cd stage
-          gzip -9 -n -c Image > Image.gz
+          GZIP_BIN="$PWD/../wrt/staging_dir/host/bin/libdeflate-gzip"
+          [ -x "$GZIP_BIN" ] || GZIP_BIN=$(command -v gzip)
+          echo "using compressor: $GZIP_BIN"
+          if basename "$GZIP_BIN" | grep -q libdeflate; then
+            "$GZIP_BIN" -12 -n -c Image > Image.gz
+          else
+            "$GZIP_BIN" -9 -n -c Image > Image.gz
+          fi
+          ls -lh Image.gz
           cat > kernel.its <<'EOF'
           /dts-v1/;
           / {
