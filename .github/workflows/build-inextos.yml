@@ -359,8 +359,12 @@ jobs:
           sudo mkdir -p "$MNT/lib/modules/6.12.120" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
 
           # 拷贝新内核模块、固件与 modules-load
-          sudo cp -a stage/modules/. "$MNT/lib/modules/6.12.120/"
-          sudo cp -a stage/firmware/. "$MNT/lib/firmware/"
+          sudo cp -a --remove-destination stage/modules/. "$MNT/lib/modules/6.12.120/"
+          sudo cp -a --remove-destination stage/firmware/. "$MNT/lib/firmware/"
+          # 原始 rootfs 的 regulatory.db 是指向 /etc/alternatives 的绝对符号链接，
+          # 在宿主挂载点下会变成悬空链接；OpenWrt 固件覆盖后必须是普通文件。
+          test -f "$MNT/lib/firmware/regulatory.db" || { echo "ERROR: regulatory.db missing after firmware copy"; exit 1; }
+          test -f "$MNT/lib/firmware/regulatory.db.p7s" || { echo "ERROR: regulatory.db.p7s missing after firmware copy"; exit 1; }
           sudo cp stage/modules-load.txt "$MNT/etc/modules-load.d/openwrt.conf"
 
           # OpenWrt 的 ath11k-firmware 把固件平铺在 /lib/firmware/IPQ6018，
@@ -540,7 +544,7 @@ jobs:
           set -e
           NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
           - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p27 ext4）
-          - 根文件系统：iNextOS ARM64 rootfs（裁剪 rk35xx 模块/固件/Chromium，保留 iNextOS/roceos 主程序）
+          - 根文件系统：完整保留 iNextOS ARM64 原始 rootfs（含 dpkg/apt 数据库、Chromium、Jellyfin ffmpeg、字体、git-core 等），叠加 IPQ6000 模块/固件与 DaeStudio，不再裁剪
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
