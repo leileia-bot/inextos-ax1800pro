@@ -489,6 +489,9 @@ jobs:
           test -x "$MNT/usr/local/sbin/inextos-ax1800-hostapd" || { echo "ERROR: missing hostapd band wrapper"; exit 1; }
           test -x "$MNT/usr/sbin/hostapd.real" || { echo "ERROR: missing hostapd.real binary"; exit 1; }
           grep -q 'REAL=/usr/sbin/hostapd.real' "$MNT/usr/sbin/hostapd" || { echo "ERROR: /usr/sbin/hostapd is not the band wrapper"; exit 1; }
+          grep -q 'ensure_conf ieee80211ax 0' "$MNT/usr/sbin/hostapd" || { echo "ERROR: hostapd wrapper missing ieee80211ax compat"; exit 1; }
+          grep -q 'disassoc_low_ack' "$MNT/usr/sbin/hostapd" || { echo "ERROR: hostapd wrapper missing disassoc_low_ack compat"; exit 1; }
+          grep -q 'vht_oper_centr_freq_seg0_idx' "$MNT/usr/sbin/hostapd" || { echo "ERROR: hostapd wrapper missing VHT80 compat"; exit 1; }
           grep -q '5745' "$MNT/usr/local/sbin/inextos-ax1800-wifi" || { echo "ERROR: wifi init script missing 5GHz wlan0 setup"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-led" || { echo "ERROR: missing LED setup script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-led.service" || { echo "ERROR: LED service not enabled"; exit 1; }
@@ -554,7 +557,7 @@ jobs:
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
-          - WiFi：ath11k 驱动/ART 校准/固件已内置，2.4G/5G 可在 Web 单频切换，首次启动默认 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678
+          - WiFi：ath11k 驱动/ART 校准/固件已内置，2.4G/5G 可在 Web 单频切换；hostapd 包装脚本自动补齐兼容参数（关闭 802.11ax，避免下行无 ACK 导致断线；disassoc_low_ack=0；dtim_period=1；5G 自动 802.11ac 80MHz），首次启动默认 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678
           - DaeStudio：已集成面板 (daed-next)、dae 内核与 GeoIP/GeoSite，管理地址 http://192.168.1.1:2023；内核已开启 BTF/eBPF/KPROBES
           - rootfs 写入 p27（227.5G UserData 分区，会清空 p27 原有数据），首次启动自动扩展到整个 p27；在已刷 OpenWrt 的亚瑟上运行 install-to-emmc.sh，刷前备份 ART 和 p27 数据，刷坏可用 OpenWrt initramfs 恢复。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"

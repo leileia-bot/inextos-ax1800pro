@@ -7,6 +7,45 @@ REAL=/usr/sbin/hostapd.real
 CONF=/etc/hostapd/roceos-ap.conf
 LOG=/var/log/inextos-wifi-band.log
 
+# 无线兼容性参数自动补齐：Web 保存 WiFi 配置时可能重写 roceos-ap.conf 并丢掉这些项。
+# - ieee80211ax=0：IPQ6000 ath11k 的 11ax 下行数据在部分手机上无法被 ACK，表现为已连接但无互联网、反复重连。
+# - disassoc_low_ack=0：避免 hostapd 因低 ACK 误踢客户端。
+# - dtim_period=1：缩短省电终端下行唤醒间隔。
+# - 5GHz 802.11ac 80MHz：HT40 + VHT80，centr idx 按主信道计算。
+ensure_conf() {
+  grep -q "^$1=" "$CONF" && sed -i "s/^$1=.*/$1=$2/" "$CONF" || echo "$1=$2" >> "$CONF"
+}
+
+if [ -f "$CONF" ]; then
+  ensure_conf ieee80211ax 0
+  ensure_conf disassoc_low_ack 0
+  ensure_conf dtim_period 1
+  ch=$(awk -F= '/^channel=/{print $2; exit}' "$CONF" | tr -d '\r ')
+  case "$ch" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$ch" -gt 14 ]; then
+        ensure_conf ieee80211ac 1
+        ensure_conf ht_capab '[HT40+][LDPC][SHORT-GI-20][SHORT-GI-40]'
+        seg=""
+        case "$ch" in
+          36|40|44|48) seg=42 ;;
+          52|56|60|64) seg=58 ;;
+          100|104|108|112) seg=106 ;;
+          116|120|124|128) seg=122 ;;
+          132|136|140|144) seg=138 ;;
+          149|153|157|161) seg=155 ;;
+        esac
+        if [ -n "$seg" ]; then
+          ensure_conf vht_capab '[RXLDPC][SHORT-GI-80]'
+          ensure_conf vht_oper_chwidth 1
+          ensure_conf vht_oper_centr_freq_seg0_idx "$seg"
+        fi
+      fi
+      ;;
+  esac
+fi
+
 if [ -f "$CONF" ] && grep -q '^interface=wlan0' "$CONF" 2>/dev/null; then
   ch=$(awk -F= '/^channel=/{print $2; exit}' "$CONF" | tr -d '\r ')
   probe=5745
