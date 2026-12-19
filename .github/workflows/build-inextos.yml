@@ -505,6 +505,7 @@ jobs:
           echo "6551afa271a2a321fb483903aa08e00342af65e18c3d9a4d0785b720c5c06d91  repartition/gpt.bin" | sha256sum -c -
           echo "f247f4ff5717dc09f58caf845d82a10adbc1564adb9a9d72bf5bfbd85536d9fc  repartition/gpt-backup.bin" | sha256sum -c -
           grep -q '^/dev/mmcblk0p28 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p28"; exit 1; }
+          grep -q '^/dev/mmcblk0p26 none swap sw 0 0$' "$MNT/etc/fstab" || { echo "ERROR: fstab swap p26 missing"; exit 1; }
           grep -q 'root=/dev/mmcblk0p28' scripts/apply-kernel-config.py || { echo "ERROR: kernel cmdline not p28"; exit 1; }
           grep -q 'mmcblk0p28' "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: growroot not using p28"; exit 1; }
           test -x "$MNT/usr/local/bin/daed-next" || { echo "ERROR: missing daed-next binary"; exit 1; }
