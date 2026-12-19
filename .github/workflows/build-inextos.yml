@@ -360,9 +360,15 @@ jobs:
 
           # 拷贝新内核模块、固件与 modules-load
           sudo cp -a --remove-destination stage/modules/. "$MNT/lib/modules/6.12.120/"
+          # 原始 rootfs 的 regulatory.db / regulatory.db.p7s 是指向 /etc/alternatives 的绝对符号链接，
+          # 在宿主挂载点下会变成悬空链接；先删除旧链接，OpenWrt 没提供的 p7s 用原始 debian 文件补齐。
+          sudo find "$MNT/lib/firmware" -maxdepth 1 -type l \( -name 'regulatory.db' -o -name 'regulatory.db.p7s' \) -delete
           sudo cp -a --remove-destination stage/firmware/. "$MNT/lib/firmware/"
-          # 原始 rootfs 的 regulatory.db 是指向 /etc/alternatives 的绝对符号链接，
-          # 在宿主挂载点下会变成悬空链接；OpenWrt 固件覆盖后必须是普通文件。
+          for f in regulatory.db regulatory.db.p7s; do
+            if [ ! -f "$MNT/lib/firmware/$f" ] && [ -f "$MNT/lib/firmware/$f-debian" ]; then
+              sudo cp -a "$MNT/lib/firmware/$f-debian" "$MNT/lib/firmware/$f"
+            fi
+          done
           test -f "$MNT/lib/firmware/regulatory.db" || { echo "ERROR: regulatory.db missing after firmware copy"; exit 1; }
           test -f "$MNT/lib/firmware/regulatory.db.p7s" || { echo "ERROR: regulatory.db.p7s missing after firmware copy"; exit 1; }
           sudo cp stage/modules-load.txt "$MNT/etc/modules-load.d/openwrt.conf"
