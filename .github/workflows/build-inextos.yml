@@ -355,12 +355,12 @@ jobs:
           sudo mount -o loop rootfs-src.ext4 "$MNT"
           trap 'sudo umount "$MNT" 2>/dev/null || true' EXIT
 
-          # 裁剪体积，保证能放进 2G rootfs 分区
+          # 裁剪体积（保留 /var/lib/dpkg 与 /var/lib/apt，否则 iNextOS 系统依赖安装会失败）
           for d in \
             usr/lib/modules usr/lib/firmware usr/lib/linux-image-6.1.115-vendor-rk35xx \
             usr/lib/chromium usr/share/doc usr/share/man usr/share/vim usr/share/locale \
             usr/share/fonts usr/share/consolefonts usr/lib/jellyfin-ffmpeg usr/lib/git-core \
-            var/lib/apt var/lib/dpkg var/cache root/.cache; do
+            var/cache root/.cache; do
             sudo rm -rf "$MNT/$d"
           done
           sudo mkdir -p "$MNT/lib/modules/6.12.120" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
