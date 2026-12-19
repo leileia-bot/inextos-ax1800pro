@@ -12,10 +12,7 @@ permissions:
   contents: write
 
 env:
-  OPENWRT_COMMIT: 2fa1fee6cd6571709cd443284c26224ff496ecfd
-  INEXT_SRC_URL: http://my.tmos.cn:11880/api/v1/s/5729e5be/download/iNextOSA_26.2.1_K50s_trixie_vendor_6.1.115_minimal.img.xz
-  DAESTUDIO_VERSION: v2.1.1
-  DAESTUDIO_OFFLINE_ARM64_SHA256: b2573ad265bd42c1f9658598a176c6425f79a633e5dce1ffb5880afdea5890b1
+  OPENWRT_BRANCH: openwrt-25.12
 
 jobs:
   build:
@@ -41,24 +38,56 @@ jobs:
           echo "RELEASE_TAG=inextos-ax1800pro-$(TZ=Asia/Shanghai date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
           nproc
 
+      - name: Resolve latest sources
+        id: resolve
+        run: |
+          set -euo pipefail
+          # 每次构建都解析 OpenWrt 25.12 分支最新提交，不固定旧 commit
+          OPENWRT_COMMIT=$(git ls-remote https://github.com/openwrt/openwrt.git "refs/heads/${OPENWRT_BRANCH}" | awk '{print $1}')
+          [ -n "$OPENWRT_COMMIT" ] || { echo "ERROR: 无法解析 OpenWrt 分支 ${OPENWRT_BRANCH}"; exit 1; }
+          echo "OPENWRT_COMMIT=$OPENWRT_COMMIT" >> "$GITHUB_ENV"
+          echo "OPENWRT_COMMIT=$OPENWRT_COMMIT" >> "$GITHUB_OUTPUT"
+          # 解析 iNextOS 官网最新的 K50S ARM64 最小固件
+          python3 scripts/resolve-inext-source.py
+
       - name: Clone OpenWrt 25.12
         run: |
+          set -euo pipefail
+          echo "OpenWrt ${OPENWRT_BRANCH} @ ${OPENWRT_COMMIT}"
           curl -fL "https://github.com/openwrt/openwrt/archive/${OPENWRT_COMMIT}.tar.gz" -o /tmp/openwrt.tar.gz
           mkdir -p wrt
           tar -xzf /tmp/openwrt.tar.gz --strip-components=1 -C wrt
           echo "$OPENWRT_COMMIT" > openwrt-commit.txt
           test -f wrt/target/linux/generic/kernel-6.12
+          KERNEL_VERSION=$(awk '$1 == "LINUX_VERSION-6.12" && $2 == "=" {print "6.12" $3}' wrt/target/linux/generic/kernel-6.12 | head -1)
+          case "$KERNEL_VERSION" in
+            6.12.[0-9]*) ;;
+            *) echo "ERROR: 无法解析 6.12 内核版本: $KERNEL_VERSION"; exit 1 ;;
+          esac
+          echo "KERNEL_VERSION=$KERNEL_VERSION" >> "$GITHUB_ENV"
+          echo "KERNEL_VERSION=$KERNEL_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved kernel: $KERNEL_VERSION"
+          {
+            echo "### 本次构建源"
+            echo "- OpenWrt ${OPENWRT_BRANCH}: \`${OPENWRT_COMMIT}\`"
+            echo "- 内核: \`${KERNEL_VERSION}\`"
+            echo "- iNextOS: \`${INEXT_VERSION}\` (${INEXT_FILENAME})"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Apply board patches
         run: |
           cd wrt
           for p in ../patches/25.12/*.patch; do
             echo "== apply $p"
+            if patch -p1 -R --dry-run --silent < "$p" >/dev/null 2>&1; then
+              echo "   already applied upstream, skip"
+              continue
+            fi
             patch -p1 --forward --batch < "$p"
           done
           [ -f target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts ]
           grep -q 'define Device/jdcloud_re-ss-01' target/linux/qualcommax/image/ipq60xx.mk
-          grep -qx 'LINUX_VERSION-6.12 = .120' target/linux/generic/kernel-6.12
+          grep -q '^LINUX_VERSION-6.12 = ' target/linux/generic/kernel-6.12
           DTS=target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq6000-re-ss-01.dts
           grep -A4 '^&dp5 {' "$DTS" | grep -q 'label = "lan1";'
           grep -A4 '^&dp4 {' "$DTS" | grep -q 'label = "wan";'
@@ -157,7 +186,7 @@ jobs:
         run: |
           cd wrt
           make -j"$(nproc)" V=w
-          KC=$(find build_dir -path '*linux-6.12.120/.config' | head -1)
+          KC=$(find build_dir -path "*linux-${KERNEL_VERSION}/.config" | head -1)
           echo "=== final kernel config check ($KC) ==="
           grep -E '^(# )?CONFIG_(CC_OPTIMIZE[A-Z_]*|DEBUG_KERNEL|BPF_JIT|FANOTIFY_ACCESS_PERMISSIONS|MTD)(=| is not set|$)' "$KC" | head -20 || true
           grep -q '^CONFIG_CC_OPTIMIZE_FOR_SIZE=y' "$KC" || { echo "ERROR: 内核未启用 -Os"; exit 1; }
@@ -196,10 +225,10 @@ jobs:
           IMAGE=$(find wrt/build_dir -path '*/linux-qualcommax_ipq60xx/Image' -type f | head -1)
           DTB=$(find wrt/build_dir -name 'image-ipq6000-re-ss-01.dtb' -o -name 'ipq6000-re-ss-01.dtb' -type f | head -1)
           TARGET_DIR=$(echo wrt/build_dir/target-*/root.orig-qualcommax | awk '{print $1}')
-          if [ ! -d "$TARGET_DIR/lib/modules/6.12.120" ]; then
+          if [ ! -d "$TARGET_DIR/lib/modules/${KERNEL_VERSION}" ]; then
             TARGET_DIR=$(find wrt/build_dir -type d -path '*/root*-qualcommax' | head -1)
           fi
-          MODDIR="$TARGET_DIR/lib/modules/6.12.120"
+          MODDIR="$TARGET_DIR/lib/modules/${KERNEL_VERSION}"
           echo "IMAGE=$IMAGE"
           echo "DTB=$DTB"
           echo "MODDIR=$MODDIR"
@@ -246,14 +275,14 @@ jobs:
             "$GZIP_BIN" -9 -n -c Image > Image.gz
           fi
           ls -lh Image.gz
-          cat > kernel.its <<'EOF'
+          cat > kernel.its <<EOF
           /dts-v1/;
           / {
               description = "iNextOS AX1800 Pro (JDCloud RE-SS-01)";
               #address-cells = <1>;
               images {
                   kernel-1 {
-                      description = "Linux 6.12.120 iNextOS";
+                      description = "Linux ${KERNEL_VERSION} iNextOS";
                       data = /incbin/("Image.gz");
                       type = "kernel";
                       arch = "arm64";
@@ -294,7 +323,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: inext-cache/inext-src.img.xz
-          key: inextos-k50s-26.2.1-v1
+          key: ${{ env.INEXT_CACHE_KEY }}
 
       - name: Download iNextOS ARM64 image
         run: |
@@ -321,15 +350,28 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: inext-cache/inext-src.img.xz
-          key: inextos-k50s-26.2.1-v1
+          key: ${{ env.INEXT_CACHE_KEY }}
 
-      - name: Fetch DaeStudio ARM64 offline bundle
+      - name: Fetch latest DaeStudio ARM64 offline bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
+          set -euo pipefail
+          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+            https://api.github.com/repos/skylink9119/DaeStudio/releases/latest -o /tmp/daestudio-release.json
+          DAESTUDIO_VERSION=$(jq -r '.tag_name // empty' /tmp/daestudio-release.json)
+          ASSET_URL=$(jq -r '.assets[]? | select(.name == "daed-next-offline-arm64.run") | .browser_download_url' /tmp/daestudio-release.json | head -1)
+          ASSET_DIGEST=$(jq -r '.assets[]? | select(.name == "daed-next-offline-arm64.run") | .digest // empty' /tmp/daestudio-release.json | head -1)
+          [ -n "$DAESTUDIO_VERSION" ] && [ -n "$ASSET_URL" ] || { echo "ERROR: DaeStudio 最新 Release 缺少 ARM64 离线包"; exit 1; }
+          echo "DAESTUDIO_VERSION=${DAESTUDIO_VERSION}" >> "$GITHUB_ENV"
+          echo "DaeStudio latest release: ${DAESTUDIO_VERSION}"
           curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
-            -o daed-next-offline-arm64.run \
-            "https://github.com/skylink9119/DaeStudio/releases/download/${DAESTUDIO_VERSION}/daed-next-offline-arm64.run"
-          echo "${DAESTUDIO_OFFLINE_ARM64_SHA256}  daed-next-offline-arm64.run" | sha256sum -c -
+            -o daed-next-offline-arm64.run "$ASSET_URL"
+          if [ -n "$ASSET_DIGEST" ]; then
+            echo "${ASSET_DIGEST#sha256:}  daed-next-offline-arm64.run" | sha256sum -c -
+          else
+            echo "WARN: Release API 未提供 digest，仅完成 HTTPS 下载" >&2
+          fi
           rm -rf daestudio-pkg && mkdir -p daestudio-pkg
           python3 - <<'PY'
           import gzip, io, pathlib, tarfile
@@ -359,10 +401,10 @@ jobs:
           trap 'sudo umount "$MNT" 2>/dev/null || true' EXIT
 
           # 完整保留 iNextOS 原始 rootfs，不再裁剪任何组件（p28 有约 224.48GiB，空间充足）
-          sudo mkdir -p "$MNT/lib/modules/6.12.120" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
+          sudo mkdir -p "$MNT/lib/modules/${KERNEL_VERSION}" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
 
           # 拷贝新内核模块、固件与 modules-load
-          sudo cp -a --remove-destination stage/modules/. "$MNT/lib/modules/6.12.120/"
+          sudo cp -a --remove-destination stage/modules/. "$MNT/lib/modules/${KERNEL_VERSION}/"
           # 原始 rootfs 的 regulatory.db / regulatory.db.p7s 是指向 /etc/alternatives 的绝对符号链接，
           # 在宿主挂载点下会变成悬空链接；先删除旧链接，OpenWrt 没提供的 p7s 用原始 debian 文件补齐。
           sudo find "$MNT/lib/firmware" -maxdepth 1 -type l \( -name 'regulatory.db' -o -name 'regulatory.db.p7s' \) -delete
@@ -473,7 +515,7 @@ jobs:
           PY
 
           # 确保模块依赖和关键文件存在
-          MODDIR="$MNT/lib/modules/6.12.120"
+          MODDIR="$MNT/lib/modules/${KERNEL_VERSION}"
           sudo touch "$MODDIR/modules.order"
           # OpenWrt 的 modules.builtin(.modinfo) 只写文件名，主机 depmod 要求带相对路径
           if [ -f "$MODDIR/modules.builtin" ]; then
@@ -482,11 +524,11 @@ jobs:
           if [ -f "$MODDIR/modules.builtin.modinfo" ]; then
             sudo sed -i -E 's#^([^/:[:space:]].*\.ko):#kernel/\1:#' "$MODDIR/modules.builtin.modinfo"
           fi
-          sudo depmod -a -b "$MNT" 6.12.120
+          sudo depmod -a -b "$MNT" "${KERNEL_VERSION}"
           sudo test -s "$MODDIR/modules.dep"
           sudo grep -q 'ath11k_ahb\.ko' "$MODDIR/modules.dep" || { echo "ERROR: modules.dep 缺少 ath11k_ahb"; exit 1; }
           echo "modules.dep lines: $(sudo wc -l < "$MODDIR/modules.dep")"
-          test -d "$MNT/lib/modules/6.12.120"
+          test -d "$MNT/lib/modules/${KERNEL_VERSION}"
           test -f "$MNT/lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin" || { echo "ERROR: missing ath11k board-2.bin"; find "$MNT/lib/firmware" -maxdepth 4 -type f | head -50; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi" || { echo "ERROR: missing wifi init script"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-hostapd" || { echo "ERROR: missing hostapd band wrapper"; exit 1; }
@@ -541,13 +583,17 @@ jobs:
 
       - name: Build ext4 rootfs image
         run: |
-          set -e
+          set -euo pipefail
+          USED_MB=$(sudo du -sm rootdir | awk '{print $1}')
+          FINAL_MB=$(( USED_MB + USED_MB / 5 + 512 ))
+          [ "$FINAL_MB" -lt 4096 ] && FINAL_MB=4096
+          echo "rootdir used=${USED_MB}MiB final=${FINAL_MB}MiB"
           sudo mke2fs -t ext4 -O ^orphan_file -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
-            -b 4096 -d rootdir -m 1 -N 1048576 rootfs-final.ext4 4096M
+            -b 4096 -d rootdir -m 1 -N 1048576 rootfs-final.ext4 "${FINAL_MB}M"
           sudo e2fsck -fy rootfs-final.ext4 || true
           sudo e2fsck -fn rootfs-final.ext4
           ls -lh rootfs-final.ext4
-          sudo debugfs -R 'ls -l /lib/modules/6.12.120' rootfs-final.ext4 | head -15
+          sudo debugfs -R "ls -l /lib/modules/${KERNEL_VERSION}" rootfs-final.ext4 | head -15
           sudo debugfs -R 'ls -l /usr/local/sbin' rootfs-final.ext4 | head -10
           sudo debugfs -R 'cat /etc/fstab' rootfs-final.ext4
           mkdir -p release
@@ -557,6 +603,15 @@ jobs:
           cp repartition/gpt.bin repartition/gpt-backup.bin release/
           cp repartition/LAYOUT.txt release/gpt-layout.txt
           cp openwrt-commit.txt release/
+          {
+            echo "openwrt_branch=${OPENWRT_BRANCH}"
+            echo "openwrt_commit=${OPENWRT_COMMIT}"
+            echo "kernel_version=${KERNEL_VERSION}"
+            echo "inextos_version=${INEXT_VERSION}"
+            echo "inextos_file=${INEXT_FILENAME}"
+            echo "inextos_file_mtime=${INEXT_FILE_MTIME}"
+            echo "daestudio_version=${DAESTUDIO_VERSION}"
+          } > release/build-versions.txt
           (cd release && sha256sum * > sha256sums.txt)
           ls -lh release
 
@@ -565,8 +620,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
-          NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
-          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p28 ext4）
+          NOTES="iNextOS ARM64（${INEXT_VERSION} / ${INEXT_FILENAME}）适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
+          - 源码：OpenWrt ${OPENWRT_BRANCH} @ ${OPENWRT_COMMIT}
+          - 内核：${KERNEL_VERSION}（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p28 ext4）
+          - DaeStudio：${DAESTUDIO_VERSION}
           - 根文件系统：完整保留 iNextOS ARM64 原始 rootfs（含 dpkg/apt 数据库、Chromium、Jellyfin ffmpeg、字体、git-core 等），叠加 IPQ6000 模块/固件与 DaeStudio，不再裁剪
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
