@@ -1,66 +1,119 @@
-# AX1800 Pro initramfs 刷机命令
+# AX1800 Pro 大分区 + 普通 OpenWrt 维护系统刷机命令
 
-本仓库内置 OpenWrt initramfs：
+目标布局（GPT 文件在 `repartition/`）：
 
-- `initramfs/openwrt-25.12-ipq60xx-jdcloud_re-ss-01-initramfs.itb`
-- 目标机型：京东云亚瑟 AX1800 Pro（`jdcloud,re-ss-01` / IPQ6018 / IPQ6000）
-- SHA256：`7b8856a70fce490532c9e0c80626385106fa4d24d995cf964ff17acb045d72fc`
+- `p1~p26`：保持原样（p15 ART、p16 内核槽、p18 普通 OpenWrt 系统分区 2GiB 都不动）
+- `p27`：`6273024..12564479`，**3GiB 下载暂存分区**（格式化为 ext4，标签 `download`，iNextOS 启动后挂载 `/downloads`）
+- `p28`：`12566528..483327966`，**约 224.48GiB rootfs 系统分区**（iNextOS 安装在这里，内核 cmdline `root=/dev/mmcblk0p28`）
+- 文件：
+  - `repartition/gpt.bin`（17,408B，U-Boot Web 刷的主 GPT，SHA256 `6551afa271a2a321fb483903aa08e00342af65e18c3d9a4d0785b720c5c06d91`）
+  - `repartition/gpt-backup.bin`（16,896B，盘尾备份 GPT，SHA256 `f247f4ff5717dc09f58caf845d82a10adbc1564adb9a9d72bf5bfbd85536d9fc`）
 
-## 第一步：U-Boot 启动 initramfs
+全程不使用 OpenWrt initramfs。
 
-1. 电脑接路由器 LAN 口，设置静态 IP `192.168.1.2/24`。
-2. 路由器断电，按住 Reset 再上电，进入 U-Boot Web 恢复页面。
-3. 上传 `initramfs/openwrt-25.12-ipq60xx-jdcloud_re-ss-01-initramfs.itb` 并启动。
-4. 浏览器打开 `http://192.168.1.1` 或 SSH 登录 `root@192.168.1.1`（无密码）。
+## 第一步：U-Boot Web 刷 GPT 和普通 OpenWrt 工厂固件
 
-## 第二步：安装刷机所需插件（先在 initramfs 里执行）
+1. 电脑接 LAN 口，静态 IP `192.168.1.2/24`，断电按住 Reset 上电进入 U-Boot Web。
+2. 在 U-Boot Web 的“刷 GPT / 分区表”页面上传 **`repartition/gpt.bin`**（只传这个 17KB 文件，不要传 `gpt-backup.bin`）。
+3. 在 U-Boot Web 的“刷固件”页面上传你现有的普通 OpenWrt **factory 固件**，启动进入普通 OpenWrt。
+4. 按该 OpenWrt 的默认地址 SSH 登录（通常是 `root@192.168.1.1`）。
+
+## 第二步：在普通 OpenWrt 里安装插件（先执行）
+
+OpenWrt 25.12（apk）：
 
 ```sh
-echo "https://downloads.openwrt.org/releases/25.12-SNAPSHOT/packages/aarch64_cortex-a53/packages/packages.adb" >> /etc/apk/repositories.d/distfeeds.list
 apk update
-apk add curl xz-utils xz
-
-command -v curl
-command -v xz
+apk add curl xz-utils xz e2fsprogs kmod-fs-ext4
+command -v curl mkfs.ext4 xz
 ```
 
-> `curl` 用于下载固件，`xz` 是实际提供 `/usr/bin/xz` 的包（`xz-utils` 只是元包）。
-> 初始化内存约 455MiB，不要把 700MB+ 的 rootfs 下载到 `/tmp`，下面用管道边解压边写入 p27。
-
-## 第三步：下载大分区文件并通过 `install-to-emmc.sh` 自动重分区 + 刷写（不自动重启）
-
-> 新布局：保留 p1~p26，p27 缩到盘尾 6GiB（rootfs + 约 3GB 下载固件空间），原 p27 空出的空间新建 p28 约 221.48GiB 软件分区，首次启动自动格式化 ext4 并挂载 `/software`。脚本会先核对 eMMC 总扇区必须为 `483328000` 并校验 GPT 文件 SHA256，不符合会直接拒绝写入。
+如果该维护系统还是 opkg：
 
 ```sh
+opkg update
+opkg install curl xz e2fsprogs kmod-fs-ext4
+command -v curl mkfs.ext4 xz
+```
+
+## 第三步：确认 GPT 已经生效
+
+```sh
+cat /sys/class/block/mmcblk0/size
+cat /sys/class/block/mmcblk0p27/start
+cat /sys/class/block/mmcblk0p27/size
+cat /sys/class/block/mmcblk0p28/start
+cat /sys/class/block/mmcblk0p28/size
+```
+
+必须依次是：
+
+```text
+483328000
+6273024
+6291456
+12566528
+470761439
+```
+
+## 第四步：准备 p27 下载分区，下载最新 Release 到 p27
+
+```sh
+# 格式化并挂载 p27（3GiB 下载暂存区）
+umount /mnt/p27 2>/dev/null || true
+mkfs.ext4 -F -L download /dev/mmcblk0p27
+mkdir -p /mnt/p27
+mount /dev/mmcblk0p27 /mnt/p27
+df -h /mnt/p27
+
+# 获取最新 Release
 TAG=$(curl -fsSL https://api.github.com/repos/leileia-bot/inextos-ax1800pro/releases/latest \
   | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
 BASE="https://github.com/leileia-bot/inextos-ax1800pro/releases/download/$TAG"
 echo "使用 Release: $TAG"
 
-mkdir -p /tmp/inextos-reflash && cd /tmp/inextos-reflash
+cd /mnt/p27
 curl -fsSL "$BASE/sha256sums.txt" -o sha256sums.txt
-cat sha256sums.txt
-for f in inextos-kernel.itb install-to-emmc.sh gpt-primary.bin gpt-backup.bin; do
-  curl -fsSL "$BASE/$f" -o "$f"
+for f in gpt-backup.bin inextos-kernel.itb inextos-rootfs-ax1800pro.ext4.xz install-to-emmc.sh; do
+  curl -fL "$BASE/$f" -o "$f"
 done
 
-# 校验内核与 GPT 文件
-awk '$2=="inextos-kernel.itb" || $2=="gpt-primary.bin" || $2=="gpt-backup.bin"' sha256sums.txt > check.sha
+awk '$2=="gpt-backup.bin" || $2=="inextos-kernel.itb" || $2=="inextos-rootfs-ax1800pro.ext4.xz" || $2=="install-to-emmc.sh"' sha256sums.txt > check.sha
 sha256sum -c check.sha
-
-# 自动写入新 GPT → 校验 p27/p28 → 写内核 → 流式下载 rootfs 并写 p27（不占内存）
-EXPECT_R=$(awk '$2=="inextos-rootfs-ax1800pro.ext4.xz"{print $1}' sha256sums.txt)
-EXPECT_ROOTFS_SHA256="$EXPECT_R" sh install-to-emmc.sh \
-  /tmp/inextos-reflash/inextos-kernel.itb \
-  "$BASE/inextos-rootfs-ax1800pro.ext4.xz" \
-  /tmp/inextos-reflash/gpt-primary.bin \
-  /tmp/inextos-reflash/gpt-backup.bin
+ls -lh /mnt/p27
 ```
 
-若脚本提示“内核未识别到新分区表”，GPT 已安全写入且还没写任何数据：直接重启回 initramfs，再执行上面同一条 `EXPECT_ROOTFS_SHA256=... sh install-to-emmc.sh ...` 命令即可（会自动跳过重分区）。
+确认四个文件全部 `OK`。
 
-确认输出 `ROOTFS SHA256 OK` 后，手动重启：
+## 第五步：直接刷写（备份 GPT 盘尾 → 内核 p16 → rootfs p28，不自动重启）
+
+```sh
+cd /mnt/p27
+
+# 1) 把备份 GPT 写到 eMMC 盘尾（主 GPT 已由 U-Boot 写入）
+dd if=gpt-backup.bin of=/dev/mmcblk0 bs=512 seek=$(( $(cat /sys/class/block/mmcblk0/size) - 33 )) conv=fsync
+
+# 2) 内核写入主内核槽 p16
+dd if=inextos-kernel.itb of=/dev/mmcblk0p16 bs=4M conv=fsync
+
+# 3) rootfs 解压写入 p28（约224.48GiB 系统分区；不能写 p27）
+xz -dc inextos-rootfs-ax1800pro.ext4.xz | dd of=/dev/mmcblk0p28 bs=4M conv=fsync
+
+sync
+echo "刷写完成，请手动执行 reboot"
+```
+
+也可以直接用脚本完成第 1~3 步（会校验 p27/p28 位置和 rootfs SHA256）：
+
+```sh
+EXPECT_ROOTFS_SHA256=$(awk '$2=="inextos-rootfs-ax1800pro.ext4.xz"{print $1}' /mnt/p27/sha256sums.txt) \
+  sh /mnt/p27/install-to-emmc.sh /mnt/p27/inextos-kernel.itb /mnt/p27/inextos-rootfs-ax1800pro.ext4.xz
+```
+
+## 第六步：重启
 
 ```sh
 reboot
 ```
+
+首次启动后：iNextOS 根文件系统自动扩展到整个 p28（约224.48GiB），p27 自动挂载到 `/downloads`（保留里面下载的 Release 文件）。

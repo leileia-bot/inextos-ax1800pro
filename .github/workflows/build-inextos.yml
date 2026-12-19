@@ -67,7 +67,7 @@ jobs:
           grep -q '^CONFIG_EXT4_FS=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CMDLINE_FORCE=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CGROUPS=y' wrt/target/linux/generic/config-6.12
-          grep -q '^CONFIG_CMDLINE="root=/dev/mmcblk0p27 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"' wrt/target/linux/generic/config-6.12
+          grep -q '^CONFIG_CMDLINE="root=/dev/mmcblk0p28 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"' wrt/target/linux/generic/config-6.12
           echo "kernel config OK"
 
       - name: Configure OpenWrt
@@ -355,7 +355,7 @@ jobs:
           sudo mount -o loop rootfs-src.ext4 "$MNT"
           trap 'sudo umount "$MNT" 2>/dev/null || true' EXIT
 
-          # 完整保留 iNextOS 原始 rootfs，不再裁剪任何组件（p27 有 227GB，空间充足）
+          # 完整保留 iNextOS 原始 rootfs，不再裁剪任何组件（p28 有约 224.48GiB，空间充足）
           sudo mkdir -p "$MNT/lib/modules/6.12.120" "$MNT/lib/firmware" "$MNT/etc/modules-load.d"
 
           # 拷贝新内核模块、固件与 modules-load
@@ -498,14 +498,15 @@ jobs:
           grep -q '^leds-gpio$' "$MNT/etc/modules-load.d/inextos-leds.conf" || { echo "ERROR: leds-gpio autoload missing"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: missing growroot script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-growroot.service" || { echo "ERROR: growroot service not enabled"; exit 1; }
-          test -x "$MNT/usr/local/sbin/inextos-ax1800-software" || { echo "ERROR: missing software partition script"; exit 1; }
-          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-software.service" || { echo "ERROR: software partition service not enabled"; exit 1; }
-          grep -q 'mmcblk0p28' "$MNT/usr/local/sbin/inextos-ax1800-software" || { echo "ERROR: software script not using p28"; exit 1; }
-          grep -q 'GPT_PRIMARY_SHA=ae40d47eabf3a31ac84d2a5982491766a59fd0bc038ab6012bf97212ecf61792' scripts/install-to-emmc.sh || { echo "ERROR: installer GPT primary hash mismatch"; exit 1; }
-          grep -q 'GPT_BACKUP_SHA=e738acd3b372a3ed94400e4b297f993f707a91170d321c530037c6ed9b553bdf' scripts/install-to-emmc.sh || { echo "ERROR: installer GPT backup hash mismatch"; exit 1; }
-          echo "ae40d47eabf3a31ac84d2a5982491766a59fd0bc038ab6012bf97212ecf61792  repartition/gpt-primary.bin" | sha256sum -c -
-          echo "e738acd3b372a3ed94400e4b297f993f707a91170d321c530037c6ed9b553bdf  repartition/gpt-backup.bin" | sha256sum -c -
-          grep -q '^/dev/mmcblk0p27 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p27"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-download" || { echo "ERROR: missing download partition script"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-download.service" || { echo "ERROR: download partition service not enabled"; exit 1; }
+          grep -q 'mmcblk0p27' "$MNT/usr/local/sbin/inextos-ax1800-download" || { echo "ERROR: download script not using p27"; exit 1; }
+          grep -q 'GPT_BACKUP_SHA=f247f4ff5717dc09f58caf845d82a10adbc1564adb9a9d72bf5bfbd85536d9fc' scripts/install-to-emmc.sh || { echo "ERROR: installer GPT backup hash mismatch"; exit 1; }
+          echo "6551afa271a2a321fb483903aa08e00342af65e18c3d9a4d0785b720c5c06d91  repartition/gpt.bin" | sha256sum -c -
+          echo "f247f4ff5717dc09f58caf845d82a10adbc1564adb9a9d72bf5bfbd85536d9fc  repartition/gpt-backup.bin" | sha256sum -c -
+          grep -q '^/dev/mmcblk0p28 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p28"; exit 1; }
+          grep -q 'root=/dev/mmcblk0p28' scripts/apply-kernel-config.py || { echo "ERROR: kernel cmdline not p28"; exit 1; }
+          grep -q 'mmcblk0p28' "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: growroot not using p28"; exit 1; }
           test -x "$MNT/usr/local/bin/daed-next" || { echo "ERROR: missing daed-next binary"; exit 1; }
           test -x "$MNT/usr/bin/dae" || { echo "ERROR: missing dae core"; exit 1; }
           test -s "$MNT/usr/share/dae/geoip.dat" || { echo "ERROR: missing geoip.dat"; exit 1; }
@@ -549,7 +550,7 @@ jobs:
           xz -T0 -3 --check=crc32 -c rootfs-final.ext4 > release/inextos-rootfs-ax1800pro.ext4.xz
           cp inextos-kernel.itb release/
           cp scripts/install-to-emmc.sh release/
-          cp repartition/gpt-primary.bin repartition/gpt-backup.bin release/
+          cp repartition/gpt.bin repartition/gpt-backup.bin release/
           cp repartition/LAYOUT.txt release/gpt-layout.txt
           cp openwrt-commit.txt release/
           (cd release && sha256sum * > sha256sums.txt)
@@ -561,14 +562,14 @@ jobs:
         run: |
           set -e
           NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
-          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p27 ext4）
+          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p28 ext4）
           - 根文件系统：完整保留 iNextOS ARM64 原始 rootfs（含 dpkg/apt 数据库、Chromium、Jellyfin ffmpeg、字体、git-core 等），叠加 IPQ6000 模块/固件与 DaeStudio，不再裁剪
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
           - WiFi：ath11k 驱动/ART 校准/固件已内置，2.4G/5G 可在 Web 单频切换；hostapd 包装脚本自动补齐兼容参数（关闭 802.11ax，避免下行无 ACK 导致断线；disassoc_low_ack=0；dtim_period=1；5G 自动 802.11ac 80MHz），首次启动默认 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678
           - DaeStudio：已集成面板 (daed-next)、dae 内核与 GeoIP/GeoSite，管理地址 http://192.168.1.1:2023；内核已开启 BTF/eBPF/KPROBES
-          - 大分区：install-to-emmc.sh 自动写入新 GPT（保留 p1~p26，p27 缩为盘尾 6GiB 用于 rootfs+下载固件，新增 p28 约221.48GiB 软件分区），首次启动 p27 扩展到 6GiB、p28 自动格式化 ext4 并挂载 /software；会清空旧 p27 数据，刷前备份 ART 和重要数据。
+          - 大分区：先 U-Boot Web 刷 gpt.bin（保留 p1~p26，p27=3GiB 下载暂存分区，p28=约224.48GiB rootfs 系统分区），再从普通 OpenWrt 维护系统 SSH 直接下载 Release 到 p27 并刷 p16/p28（不用 initramfs）；首次启动 p28 自动扩展到整分区，p27 挂载到 /downloads；刷前备份 ART 和重要数据。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
           gh release create "$RELEASE_TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \

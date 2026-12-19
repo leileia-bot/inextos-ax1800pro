@@ -42,7 +42,7 @@ OPTS = {
     "CONFIG_EFI_PARTITION": "y",
     "CONFIG_MSDOS_PARTITION": "y",
     "CONFIG_BLK_DEV_INITRD": "y",
-    "CONFIG_CMDLINE": '"root=/dev/mmcblk0p27 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"',
+    "CONFIG_CMDLINE": '"root=/dev/mmcblk0p28 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"',
     "CONFIG_CMDLINE_FORCE": "y",
     # systemd 基础
     "CONFIG_CGROUPS": "y",
