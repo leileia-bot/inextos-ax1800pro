@@ -11,6 +11,8 @@ permissions:
 env:
   OPENWRT_COMMIT: 2fa1fee6cd6571709cd443284c26224ff496ecfd
   INEXT_SRC_URL: http://my.tmos.cn:11880/api/v1/s/5729e5be/download/iNextOSA_26.2.1_K50s_trixie_vendor_6.1.115_minimal.img.xz
+  DAESTUDIO_VERSION: v2.1.1
+  DAESTUDIO_OFFLINE_ARM64_SHA256: b2573ad265bd42c1f9658598a176c6425f79a633e5dce1ffb5880afdea5890b1
 
 jobs:
   build:
@@ -116,6 +118,15 @@ jobs:
           CONFIG_KERNEL_EXT4_FS_POSIX_ACL=y
           CONFIG_KERNEL_TMPFS_POSIX_ACL=y
           CONFIG_KERNEL_EXT4_FS_SECURITY=y
+          # dae eBPF / BTF
+          CONFIG_KERNEL_DEBUG_INFO=y
+          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
+          CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          CONFIG_KERNEL_KPROBES=y
+          CONFIG_KERNEL_FTRACE=y
+          CONFIG_KERNEL_KPROBE_EVENTS=y
+          CONFIG_KERNEL_BPF_EVENTS=y
+          CONFIG_KERNEL_PERF_EVENTS=y
           # CONFIG_KERNEL_MEMCG_V1 is not set
           # CONFIG_KERNEL_CPUSETS_V1 is not set
           # CONFIG_KERNEL_CGROUP_RDMA is not set
@@ -154,6 +165,13 @@ jobs:
           grep -q '^CONFIG_CGROUP_DEVICE=y' "$KC" || { echo "ERROR: 内核未启用 CGROUP_DEVICE"; exit 1; }
           grep -q '^CONFIG_NAMESPACES=y' "$KC" || { echo "ERROR: 内核未启用 NAMESPACES"; exit 1; }
           grep -q '^CONFIG_SECCOMP=y' "$KC" || { echo "ERROR: 内核未启用 SECCOMP"; exit 1; }
+          for opt in CONFIG_BPF=y CONFIG_BPF_SYSCALL=y CONFIG_BPF_JIT=y CONFIG_BPF_STREAM_PARSER=y \
+            CONFIG_DEBUG_INFO=y CONFIG_DEBUG_INFO_BTF=y CONFIG_KPROBES=y CONFIG_KPROBE_EVENTS=y \
+            CONFIG_BPF_EVENTS=y CONFIG_PERF_EVENTS=y CONFIG_NET_CLS_ACT=y CONFIG_NET_SCH_INGRESS=y \
+            CONFIG_NET_CLS_BPF=y CONFIG_NET_INGRESS=y CONFIG_NET_EGRESS=y; do
+            grep -q "^$opt$" "$KC" || { echo "ERROR: 内核缺少 dae 所需配置 $opt"; exit 1; }
+          done
+          grep -q '^# CONFIG_DEBUG_INFO_REDUCED is not set$' "$KC" || { echo "ERROR: DEBUG_INFO_REDUCED 不应开启"; exit 1; }
           echo "=== devtmpfs config ==="
           grep -E '^(# )?CONFIG_(DEVTMPFS|DEVTMPFS_MOUNT|DEVTMPFS_SAFE|CGROUP_FREEZER|CGROUP_DEVICE|CGROUP_BPF|MEMCG)(=| is not set)' "$KC"
 
@@ -302,6 +320,33 @@ jobs:
           path: inext-cache/inext-src.img.xz
           key: inextos-k50s-26.2.1-v1
 
+      - name: Fetch DaeStudio ARM64 offline bundle
+        run: |
+          set -e
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 --connect-timeout 30 \
+            -o daed-next-offline-arm64.run \
+            "https://github.com/skylink9119/DaeStudio/releases/download/${DAESTUDIO_VERSION}/daed-next-offline-arm64.run"
+          echo "${DAESTUDIO_OFFLINE_ARM64_SHA256}  daed-next-offline-arm64.run" | sha256sum -c -
+          rm -rf daestudio-pkg && mkdir -p daestudio-pkg
+          python3 - <<'PY'
+          import gzip, io, pathlib, tarfile
+          b = pathlib.Path("daed-next-offline-arm64.run").read_bytes()
+          marker = b"__ARCHIVE_BELOW__\n"
+          i = b.rfind(marker)
+          assert i > 0, "missing archive marker"
+          raw = gzip.decompress(b[i + len(marker):])
+          with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+              tf.extractall("daestudio-pkg")
+          PY
+          P=daestudio-pkg/daed-next-install
+          test -x "$P/daed-next-linux-arm64"
+          test -x "$P/runtime/dae-linux-arm64"
+          test -s "$P/runtime/geoip.dat"
+          test -s "$P/runtime/geosite.dat"
+          file "$P/daed-next-linux-arm64" | grep -q 'ARM aarch64'
+          file "$P/runtime/dae-linux-arm64" | grep -q 'ARM aarch64'
+          echo "DaeStudio ${DAESTUDIO_VERSION} arm64 bundle verified"
+
       - name: Prepare iNextOS rootfs
         run: |
           set -e
@@ -348,6 +393,18 @@ jobs:
           sudo cp -a files/rootfs/. "$MNT/"
           sudo cp scripts/install-to-emmc.sh "$MNT/root/install-to-emmc.sh"
           sudo chmod +x "$MNT/root/install-to-emmc.sh"
+
+          # DaeStudio：面板 + dae 内核 + GeoIP/GeoSite
+          DS=daestudio-pkg/daed-next-install
+          sudo install -D -m 0755 "$DS/daed-next-linux-arm64" "$MNT/usr/local/bin/daed-next"
+          sudo install -D -m 0755 "$DS/runtime/dae-linux-arm64" "$MNT/usr/bin/dae"
+          sudo install -D -m 0644 "$DS/runtime/geoip.dat" "$MNT/usr/share/dae/geoip.dat"
+          sudo install -D -m 0644 "$DS/runtime/geosite.dat" "$MNT/usr/share/dae/geosite.dat"
+          sudo install -D -m 0644 "$DS/LICENSE" "$MNT/usr/share/doc/daed-next/LICENSE"
+          sudo install -D -m 0644 "$DS/runtime/CORE-NOTICE.txt" "$MNT/usr/share/doc/daed-next/CORE-NOTICE.txt"
+          sudo install -D -m 0755 "$DS/uninstall.sh" "$MNT/usr/share/daestudio/uninstall.sh"
+          sudo mkdir -p "$MNT/etc/dae/daed-next" "$MNT/var/log/dae"
+          sudo chmod 0755 "$MNT/etc/dae" "$MNT/etc/dae/daed-next" "$MNT/var/log/dae"
 
           # hostapd 频段自适应包装：保留原二进制为 hostapd.real，Web 切换 2.4G/5G 时自动迁移 wlan0
           test -x "$MNT/usr/sbin/hostapd" || { echo "ERROR: missing hostapd binary"; exit 1; }
@@ -434,6 +491,13 @@ jobs:
           test -x "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: missing growroot script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-growroot.service" || { echo "ERROR: growroot service not enabled"; exit 1; }
           grep -q '^/dev/mmcblk0p27 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p27"; exit 1; }
+          test -x "$MNT/usr/local/bin/daed-next" || { echo "ERROR: missing daed-next binary"; exit 1; }
+          test -x "$MNT/usr/bin/dae" || { echo "ERROR: missing dae core"; exit 1; }
+          test -s "$MNT/usr/share/dae/geoip.dat" || { echo "ERROR: missing geoip.dat"; exit 1; }
+          test -s "$MNT/usr/share/dae/geosite.dat" || { echo "ERROR: missing geosite.dat"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/daed-next.service" || { echo "ERROR: daed-next service not enabled"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/dae.service" || { echo "ERROR: dae service not enabled"; exit 1; }
+          grep -q ':2023' "$MNT/etc/systemd/system/daed-next.service" || { echo "ERROR: daed-next port not 2023"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi-seed" || { echo "ERROR: missing wifi seed script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi.service" || { echo "ERROR: wifi service not enabled"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi-seed.service" || { echo "ERROR: wifi seed service not enabled"; exit 1; }
@@ -456,7 +520,7 @@ jobs:
         run: |
           set -e
           sudo mke2fs -t ext4 -O ^orphan_file -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
-            -b 4096 -d rootdir -m 1 -N 262144 rootfs-final.ext4 1984M
+            -b 4096 -d rootdir -m 1 -N 1048576 rootfs-final.ext4 4096M
           sudo e2fsck -fy rootfs-final.ext4 || true
           sudo e2fsck -fn rootfs-final.ext4
           ls -lh rootfs-final.ext4
@@ -482,7 +546,8 @@ jobs:
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
-          - WiFi：ath11k 驱动/ART 校准/固件已内置，首次启动预置并启用 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678（可在 Web WiFi 管理里修改）
+          - WiFi：ath11k 驱动/ART 校准/固件已内置，2.4G/5G 可在 Web 单频切换，首次启动默认 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678
+          - DaeStudio：已集成面板 (daed-next)、dae 内核与 GeoIP/GeoSite，管理地址 http://192.168.1.1:2023；内核已开启 BTF/eBPF/KPROBES
           - rootfs 写入 p27（227.5G UserData 分区，会清空 p27 原有数据），首次启动自动扩展到整个 p27；在已刷 OpenWrt 的亚瑟上运行 install-to-emmc.sh，刷前备份 ART 和 p27 数据，刷坏可用 OpenWrt initramfs 恢复。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
           gh release create "$RELEASE_TAG" release/* \
