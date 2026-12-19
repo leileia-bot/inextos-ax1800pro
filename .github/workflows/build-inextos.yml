@@ -349,6 +349,16 @@ jobs:
           sudo cp scripts/install-to-emmc.sh "$MNT/root/install-to-emmc.sh"
           sudo chmod +x "$MNT/root/install-to-emmc.sh"
 
+          # hostapd 频段自适应包装：保留原二进制为 hostapd.real，Web 切换 2.4G/5G 时自动迁移 wlan0
+          test -x "$MNT/usr/sbin/hostapd" || { echo "ERROR: missing hostapd binary"; exit 1; }
+          if [ ! -x "$MNT/usr/sbin/hostapd.real" ]; then
+            sudo cp -L "$MNT/usr/sbin/hostapd" "$MNT/usr/sbin/hostapd.real"
+            sudo chmod 755 "$MNT/usr/sbin/hostapd.real"
+          fi
+          sudo chmod 755 "$MNT/usr/local/sbin/inextos-ax1800-hostapd"
+          sudo install -m 755 "$MNT/usr/local/sbin/inextos-ax1800-hostapd" "$MNT/usr/sbin/hostapd"
+          echo "hostapd band wrapper installed"
+
           # SSH：预置 host key 并确保 ssh.service 开机自启（root 密码在下面设为 root）
           SSHDIR="$MNT/etc/ssh"
           sudo mkdir -p "$SSHDIR" "$MNT/etc/systemd/system/multi-user.target.wants"
@@ -414,6 +424,10 @@ jobs:
           test -d "$MNT/lib/modules/6.12.120"
           test -f "$MNT/lib/firmware/ath11k/IPQ6018/hw1.0/board-2.bin" || { echo "ERROR: missing ath11k board-2.bin"; find "$MNT/lib/firmware" -maxdepth 4 -type f | head -50; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi" || { echo "ERROR: missing wifi init script"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-hostapd" || { echo "ERROR: missing hostapd band wrapper"; exit 1; }
+          test -x "$MNT/usr/sbin/hostapd.real" || { echo "ERROR: missing hostapd.real binary"; exit 1; }
+          grep -q 'REAL=/usr/sbin/hostapd.real' "$MNT/usr/sbin/hostapd" || { echo "ERROR: /usr/sbin/hostapd is not the band wrapper"; exit 1; }
+          grep -q '5745' "$MNT/usr/local/sbin/inextos-ax1800-wifi" || { echo "ERROR: wifi init script missing 5GHz wlan0 setup"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi-seed" || { echo "ERROR: missing wifi seed script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi.service" || { echo "ERROR: wifi service not enabled"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi-seed.service" || { echo "ERROR: wifi seed service not enabled"; exit 1; }

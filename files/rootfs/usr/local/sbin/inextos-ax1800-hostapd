@@ -1,0 +1,53 @@
+#!/bin/bash
+# iNextOS 固定使用 wlan0 作为唯一 AP 接口，Web 切换 2.4G/5G 时不会迁移 phy。
+# 在真正启动 hostapd 前，按配置中的 channel 选择对应频段的 phy，并在需要时重建 wlan0。
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+REAL=/usr/sbin/hostapd.real
+CONF=/etc/hostapd/roceos-ap.conf
+LOG=/var/log/inextos-wifi-band.log
+
+if [ -f "$CONF" ] && grep -q '^interface=wlan0' "$CONF" 2>/dev/null; then
+  ch=$(awk -F= '/^channel=/{print $2; exit}' "$CONF" | tr -d '\r ')
+  probe=5745
+  case "$ch" in
+    ''|*[!0-9]*) ;;
+    *) [ "$ch" -ge 1 ] && [ "$ch" -le 14 ] && probe=2412 ;;
+  esac
+
+  target=""
+  for p in /sys/class/ieee80211/phy*; do
+    [ -e "$p" ] || continue
+    phy=$(basename "$p")
+    if iw phy "$phy" info 2>/dev/null | grep -q "$probe"; then
+      target="$phy"
+      break
+    fi
+  done
+
+  if [ -n "$target" ]; then
+    cur=""
+    if [ -e /sys/class/net/wlan0/phy80211 ]; then
+      cur=$(basename "$(readlink -f /sys/class/net/wlan0/phy80211)")
+    fi
+    if [ "$cur" != "$target" ]; then
+      echo "[$(date '+%F %T')] wlan0 $cur -> $target (channel=$ch)" >> "$LOG" 2>/dev/null || true
+      ip link set wlan0 down 2>/dev/null || true
+      iw dev wlan0 del 2>/dev/null || true
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        [ -e /sys/class/net/wlan0 ] || break
+        sleep 0.2
+      done
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        iw phy "$target" interface add wlan0 type __ap 2>/dev/null && break
+        sleep 0.2
+      done
+    fi
+    if [ -e /sys/class/net/wlan0 ]; then
+      ip link set wlan0 up 2>/dev/null || true
+      [ -e /sys/class/net/br-lan1 ] && ip link set wlan0 master br-lan1 2>/dev/null || true
+    fi
+  fi
+fi
+
+exec "$REAL" "$@"

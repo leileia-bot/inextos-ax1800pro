@@ -22,6 +22,21 @@ for p in /sys/class/ieee80211/phy*; do
   [ -e "$p" ] || continue
   echo "phy $(basename "$p"): $(readlink -f "$p/device/driver" 2>/dev/null || true)"
 done
+
+# iNextOS 使用固定接口名 wlan0；启动前先建好，hostapd 包装脚本会按实际配置频段再迁移 phy。
+if ! iw dev 2>/dev/null | grep -q 'Interface wlan0'; then
+  for p in /sys/class/ieee80211/phy*; do
+    [ -e "$p" ] || continue
+    phy=$(basename "$p")
+    if iw phy "$phy" info 2>/dev/null | grep -q '5745'; then
+      echo "[$(date '+%F %T')] creating wlan0 on $phy"
+      iw phy "$phy" interface add wlan0 type managed 2>&1 || true
+      ip link set wlan0 up 2>/dev/null || true
+      break
+    fi
+  done
+fi
+
 echo "iw dev:"
 iw dev 2>&1 || true
 echo "firmware:"
