@@ -498,6 +498,13 @@ jobs:
           grep -q '^leds-gpio$' "$MNT/etc/modules-load.d/inextos-leds.conf" || { echo "ERROR: leds-gpio autoload missing"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: missing growroot script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-growroot.service" || { echo "ERROR: growroot service not enabled"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-software" || { echo "ERROR: missing software partition script"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-software.service" || { echo "ERROR: software partition service not enabled"; exit 1; }
+          grep -q 'mmcblk0p28' "$MNT/usr/local/sbin/inextos-ax1800-software" || { echo "ERROR: software script not using p28"; exit 1; }
+          grep -q 'GPT_PRIMARY_SHA=ae40d47eabf3a31ac84d2a5982491766a59fd0bc038ab6012bf97212ecf61792' scripts/install-to-emmc.sh || { echo "ERROR: installer GPT primary hash mismatch"; exit 1; }
+          grep -q 'GPT_BACKUP_SHA=e738acd3b372a3ed94400e4b297f993f707a91170d321c530037c6ed9b553bdf' scripts/install-to-emmc.sh || { echo "ERROR: installer GPT backup hash mismatch"; exit 1; }
+          echo "ae40d47eabf3a31ac84d2a5982491766a59fd0bc038ab6012bf97212ecf61792  repartition/gpt-primary.bin" | sha256sum -c -
+          echo "e738acd3b372a3ed94400e4b297f993f707a91170d321c530037c6ed9b553bdf  repartition/gpt-backup.bin" | sha256sum -c -
           grep -q '^/dev/mmcblk0p27 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p27"; exit 1; }
           test -x "$MNT/usr/local/bin/daed-next" || { echo "ERROR: missing daed-next binary"; exit 1; }
           test -x "$MNT/usr/bin/dae" || { echo "ERROR: missing dae core"; exit 1; }
@@ -542,6 +549,8 @@ jobs:
           xz -T0 -3 --check=crc32 -c rootfs-final.ext4 > release/inextos-rootfs-ax1800pro.ext4.xz
           cp inextos-kernel.itb release/
           cp scripts/install-to-emmc.sh release/
+          cp repartition/gpt-primary.bin repartition/gpt-backup.bin release/
+          cp repartition/LAYOUT.txt release/gpt-layout.txt
           cp openwrt-commit.txt release/
           (cd release && sha256sum * > sha256sums.txt)
           ls -lh release
@@ -559,7 +568,7 @@ jobs:
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
           - WiFi：ath11k 驱动/ART 校准/固件已内置，2.4G/5G 可在 Web 单频切换；hostapd 包装脚本自动补齐兼容参数（关闭 802.11ax，避免下行无 ACK 导致断线；disassoc_low_ack=0；dtim_period=1；5G 自动 802.11ac 80MHz），首次启动默认 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678
           - DaeStudio：已集成面板 (daed-next)、dae 内核与 GeoIP/GeoSite，管理地址 http://192.168.1.1:2023；内核已开启 BTF/eBPF/KPROBES
-          - rootfs 写入 p27（227.5G UserData 分区，会清空 p27 原有数据），首次启动自动扩展到整个 p27；在已刷 OpenWrt 的亚瑟上运行 install-to-emmc.sh，刷前备份 ART 和 p27 数据，刷坏可用 OpenWrt initramfs 恢复。
+          - 大分区：install-to-emmc.sh 自动写入新 GPT（保留 p1~p26，p27 缩为盘尾 6GiB 用于 rootfs+下载固件，新增 p28 约221.48GiB 软件分区），首次启动 p27 扩展到 6GiB、p28 自动格式化 ext4 并挂载 /software；会清空旧 p27 数据，刷前备份 ART 和重要数据。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
           gh release create "$RELEASE_TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \

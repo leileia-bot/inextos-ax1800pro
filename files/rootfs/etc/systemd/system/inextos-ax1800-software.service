@@ -1,0 +1,13 @@
+[Unit]
+Description=Format and mount AX1800 Pro large software partition (p28) at /software
+After=local-fs.target
+Before=inextos-ax1800-network.service roceos.service
+ConditionPathExists=/dev/mmcblk0p28
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/inextos-ax1800-software
+
+[Install]
+WantedBy=multi-user.target

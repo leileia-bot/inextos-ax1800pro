@@ -27,7 +27,9 @@ command -v xz
 > `curl` 用于下载固件，`xz` 是实际提供 `/usr/bin/xz` 的包（`xz-utils` 只是元包）。
 > 初始化内存约 455MiB，不要把 700MB+ 的 rootfs 下载到 `/tmp`，下面用管道边解压边写入 p27。
 
-## 第三步：下载并刷写最新 Release（不自动重启）
+## 第三步：下载大分区文件并通过 `install-to-emmc.sh` 自动重分区 + 刷写（不自动重启）
+
+> 新布局：保留 p1~p26，p27 缩到盘尾 6GiB（rootfs + 约 3GB 下载固件空间），原 p27 空出的空间新建 p28 约 221.48GiB 软件分区，首次启动自动格式化 ext4 并挂载 `/software`。脚本会先核对 eMMC 总扇区必须为 `483328000` 并校验 GPT 文件 SHA256，不符合会直接拒绝写入。
 
 ```sh
 TAG=$(curl -fsSL https://api.github.com/repos/leileia-bot/inextos-ax1800pro/releases/latest \
@@ -35,31 +37,29 @@ TAG=$(curl -fsSL https://api.github.com/repos/leileia-bot/inextos-ax1800pro/rele
 BASE="https://github.com/leileia-bot/inextos-ax1800pro/releases/download/$TAG"
 echo "使用 Release: $TAG"
 
-curl -fsSL "$BASE/sha256sums.txt" -o /tmp/sha256sums.txt
-cat /tmp/sha256sums.txt
+mkdir -p /tmp/inextos-reflash && cd /tmp/inextos-reflash
+curl -fsSL "$BASE/sha256sums.txt" -o sha256sums.txt
+cat sha256sums.txt
+for f in inextos-kernel.itb install-to-emmc.sh gpt-primary.bin gpt-backup.bin; do
+  curl -fsSL "$BASE/$f" -o "$f"
+done
 
-# 1) 下载内核、校验并写入主内核槽 p16
-curl -fsSL "$BASE/inextos-kernel.itb" -o /tmp/inextos-kernel.itb
-EXPECT_K=$(awk '$2=="inextos-kernel.itb"{print $1}' /tmp/sha256sums.txt)
-echo "$EXPECT_K  /tmp/inextos-kernel.itb" | sha256sum -c -
-dd if=/tmp/inextos-kernel.itb of=/dev/mmcblk0p16 bs=4M conv=fsync
+# 校验内核与 GPT 文件
+awk '$2=="inextos-kernel.itb" || $2=="gpt-primary.bin" || $2=="gpt-backup.bin"' sha256sums.txt > check.sha
+sha256sum -c check.sha
 
-# 2) 流式下载 rootfs：边校验压缩包、边解压、边写入 p27（避免占用内存）
-EXPECT_R=$(awk '$2=="inextos-rootfs-ax1800pro.ext4.xz"{print $1}' /tmp/sha256sums.txt)
-curl -fsSL "$BASE/inextos-rootfs-ax1800pro.ext4.xz" \
-  | tee >(sha256sum > /tmp/rootfs.sha256) \
-  | xz -dc \
-  | dd of=/dev/mmcblk0p27 bs=4M conv=fsync
-
-sync
-
-# 3) 确认压缩包哈希与 sha256sums.txt 一致
-echo "rootfs.xz 实际 SHA256: $(awk '{print $1}' /tmp/rootfs.sha256)"
-echo "rootfs.xz 期望 SHA256: $EXPECT_R"
-test "$(awk '{print $1}' /tmp/rootfs.sha256)" = "$EXPECT_R" && echo "ROOTFS SHA256 OK"
+# 自动写入新 GPT → 校验 p27/p28 → 写内核 → 流式下载 rootfs 并写 p27（不占内存）
+EXPECT_R=$(awk '$2=="inextos-rootfs-ax1800pro.ext4.xz"{print $1}' sha256sums.txt)
+EXPECT_ROOTFS_SHA256="$EXPECT_R" sh install-to-emmc.sh \
+  /tmp/inextos-reflash/inextos-kernel.itb \
+  "$BASE/inextos-rootfs-ax1800pro.ext4.xz" \
+  /tmp/inextos-reflash/gpt-primary.bin \
+  /tmp/inextos-reflash/gpt-backup.bin
 ```
 
-确认内核校验输出 `OK`、rootfs 输出 `ROOTFS SHA256 OK` 后，再手动重启：
+若脚本提示“内核未识别到新分区表”，GPT 已安全写入且还没写任何数据：直接重启回 initramfs，再执行上面同一条 `EXPECT_ROOTFS_SHA256=... sh install-to-emmc.sh ...` 命令即可（会自动跳过重分区）。
+
+确认输出 `ROOTFS SHA256 OK` 后，手动重启：
 
 ```sh
 reboot
