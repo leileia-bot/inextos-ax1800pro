@@ -65,7 +65,7 @@ jobs:
           grep -q '^CONFIG_EXT4_FS=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CMDLINE_FORCE=y' wrt/target/linux/generic/config-6.12
           grep -q '^CONFIG_CGROUPS=y' wrt/target/linux/generic/config-6.12
-          grep -q '^CONFIG_CMDLINE="root=/dev/mmcblk0p18 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"' wrt/target/linux/generic/config-6.12
+          grep -q '^CONFIG_CMDLINE="root=/dev/mmcblk0p27 rootfstype=ext4 rootwait rw console=ttyMSM0,115200n8"' wrt/target/linux/generic/config-6.12
           echo "kernel config OK"
 
       - name: Configure OpenWrt
@@ -431,6 +431,9 @@ jobs:
           test -x "$MNT/usr/local/sbin/inextos-ax1800-led" || { echo "ERROR: missing LED setup script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-led.service" || { echo "ERROR: LED service not enabled"; exit 1; }
           grep -q '^leds-gpio$' "$MNT/etc/modules-load.d/inextos-leds.conf" || { echo "ERROR: leds-gpio autoload missing"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-growroot" || { echo "ERROR: missing growroot script"; exit 1; }
+          test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-growroot.service" || { echo "ERROR: growroot service not enabled"; exit 1; }
+          grep -q '^/dev/mmcblk0p27 / ext4' "$MNT/etc/fstab" || { echo "ERROR: fstab root is not p27"; exit 1; }
           test -x "$MNT/usr/local/sbin/inextos-ax1800-wifi-seed" || { echo "ERROR: missing wifi seed script"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi.service" || { echo "ERROR: wifi service not enabled"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi-seed.service" || { echo "ERROR: wifi seed service not enabled"; exit 1; }
@@ -453,7 +456,7 @@ jobs:
         run: |
           set -e
           sudo mke2fs -t ext4 -O ^orphan_file -F -L rootfs -U 2168195b-8f4a-4c0c-b63e-023a3d49cf36 \
-            -b 4096 -d rootdir -m 1 rootfs-final.ext4 1984M
+            -b 4096 -d rootdir -m 1 -N 262144 rootfs-final.ext4 1984M
           sudo e2fsck -fy rootfs-final.ext4 || true
           sudo e2fsck -fn rootfs-final.ext4
           ls -lh rootfs-final.ext4
@@ -474,13 +477,13 @@ jobs:
         run: |
           set -e
           NOTES="iNextOS ARM64 (26.2.1 trixie / iNextOSA) 适配京东云亚瑟 AX1800 Pro（qualcommax/ipq60xx，IPQ6000，eMMC）
-          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p18 ext4）
+          - 内核：OpenWrt 25.12 内核 6.12.120（含 jdcloud_re-ss-01 DTS，EXT4/MMC 内建，强制 root=/dev/mmcblk0p27 ext4）
           - 根文件系统：iNextOS ARM64 rootfs（裁剪 rk35xx 模块/固件/Chromium，保留 iNextOS/roceos 主程序）
           - 首次启动管理地址：http://192.168.1.1（DHCP 或静态 192.168.1.2/24）
           - 网口映射已对齐 iNextOS：物理 WAN = lan1（WAN1），物理 LAN = lan2/lan3/wan（LAN1）
           - SSH 已预置 host key 并开机自启，root 密码：root（SSH/串口；Web 端按 iNextOS 首启流程）
           - WiFi：ath11k 驱动/ART 校准/固件已内置，首次启动预置并启用 2.4GHz 热点 SSID：iNextOS-WiFi，密码：12345678（可在 Web WiFi 管理里修改）
-          - 需要在已刷 OpenWrt + 2G GPT 的亚瑟上运行 install-to-emmc.sh；刷前备份 ART，刷坏可用 OpenWrt initramfs 恢复。
+          - rootfs 写入 p27（227.5G UserData 分区，会清空 p27 原有数据），首次启动自动扩展到整个 p27；在已刷 OpenWrt 的亚瑟上运行 install-to-emmc.sh，刷前备份 ART 和 p27 数据，刷坏可用 OpenWrt initramfs 恢复。
           - 注意：亚瑟只有 512MB/1GB RAM，iNextOS 官方建议 4GB，实际运行可能很吃紧，属于试验性移植。"
           gh release create "$RELEASE_TAG" release/* \
             --repo "$GITHUB_REPOSITORY" \

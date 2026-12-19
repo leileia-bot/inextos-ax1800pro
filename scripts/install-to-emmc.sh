@@ -1,7 +1,7 @@
 #!/bin/sh
-# 在已刷好 OpenWrt（带第三方 U-Boot / 2G GPT 分区表）的亚瑟 AX1800 Pro 上执行：
+# 在已刷好 OpenWrt（带第三方 U-Boot）的亚瑟 AX1800 Pro 上执行：
 #   sh install-to-emmc.sh /path/to/inextos-kernel.itb /path/to/inextos-rootfs.ext4.xz
-# 内核写入主内核槽 HLOS (p16)；旧 GPT 的 HLOS_1 (p17) 只有 6MiB，放不下 11MB 内核则跳过。
+# 内核写入主内核槽 HLOS (p16)；rootfs 写入大容量 UserData 分区 (p27)，会自动清空 p27 原有数据。
 set -eu
 
 KERNEL="${1:-/tmp/inextos-kernel.itb}"
@@ -13,9 +13,13 @@ ROOTFS="${2:-/tmp/inextos-rootfs-ax1800pro.ext4.xz}"
 
 dev_size() { cat "/sys/class/block/$1/size" 2>/dev/null || echo 0; }
 
-for p in mmcblk0p15 mmcblk0p16 mmcblk0p18; do
-  [ -b "/dev/$p" ] || { echo "缺少分区 /dev/$p，请确认 GPT 是 AX1800Pro 2G rootfs 模板"; exit 1; }
+for p in mmcblk0p15 mmcblk0p16 mmcblk0p27; do
+  [ -b "/dev/$p" ] || { echo "缺少分区 /dev/$p，请确认存在 p27 UserData 大分区"; exit 1; }
 done
+
+if grep -q '^/dev/mmcblk0p27 ' /proc/mounts; then
+  echo "错误: /dev/mmcblk0p27 已挂载，请先 umount /dev/mmcblk0p27 再执行"; exit 1
+fi
 
 KSIZE=$(wc -c < "$KERNEL")
 PSZ16=$(( $(dev_size mmcblk0p16) * 512 ))
@@ -27,12 +31,13 @@ if [ -b /dev/mmcblk0p17 ]; then
   echo "mmcblk0p17 大小: $PSZ17 bytes"
 fi
 
-RSZ=$(( $(dev_size mmcblk0p18) * 512 ))
-echo "mmcblk0p18 rootfs 分区大小: $RSZ bytes"
+RSZ=$(( $(dev_size mmcblk0p27) * 512 ))
+echo "mmcblk0p27 rootfs 分区大小: $RSZ bytes"
 if [ "$RSZ" -lt $((1800 * 1024 * 1024)) ]; then
-  echo "错误: rootfs 分区小于 1800MiB，请先刷 gpt-AX1800Pro-rootfs2048M.bin"; exit 1
+  echo "错误: p27 分区小于 1800MiB，无法安装 rootfs"; exit 1
 fi
 
+echo "警告: 即将清空 /dev/mmcblk0p27 上原有数据，并把 iNextOS rootfs 写入该分区"
 echo "== 写内核到 p16（主内核槽）=="
 dd if="$KERNEL" of=/dev/mmcblk0p16 bs=4M conv=fsync
 
@@ -46,18 +51,18 @@ if [ -b /dev/mmcblk0p17 ]; then
   fi
 fi
 
-echo "== 写 rootfs 到 p18 =="
+echo "== 写 rootfs 到 p27 =="
 case "$ROOTFS" in
   *.xz)
     command -v xz >/dev/null 2>&1 || { echo "缺少 xz，请先 apk add xz 或在电脑解压后传 rootfs.ext4"; exit 1; }
-    xz -dc "$ROOTFS" | dd of=/dev/mmcblk0p18 bs=4M conv=fsync
+    xz -dc "$ROOTFS" | dd of=/dev/mmcblk0p27 bs=4M conv=fsync
     ;;
   *)
-    dd if="$ROOTFS" of=/dev/mmcblk0p18 bs=4M conv=fsync
+    dd if="$ROOTFS" of=/dev/mmcblk0p27 bs=4M conv=fsync
     ;;
 esac
 
 sync
-echo "写入完成，3 秒后重启；首次启动 iNextOS 需要 1-3 分钟。"
+echo "写入完成，3 秒后重启；首次启动会自动把 rootfs 扩展到整个 p27，并初始化 iNextOS。"
 sleep 3
 reboot
