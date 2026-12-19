@@ -361,7 +361,18 @@ jobs:
           done
           sudo ln -sfn /usr/lib/systemd/system/ssh.service "$MNT/etc/systemd/system/multi-user.target.wants/ssh.service"
           sudo rm -f "$MNT/etc/ssh/sshd_not_to_be_run"
+          # /etc/ssh 必须是 root:root；否则 sshd StrictModes 会拒绝配置/主机密钥
+          sudo chown -R root:root "$SSHDIR"
+          sudo chmod 755 "$SSHDIR" "$SSHDIR/sshd_config.d"
+          sudo chmod 644 "$SSHDIR/sshd_config" "$SSHDIR/sshd_config.d"/*.conf
           for t in rsa ecdsa ed25519; do sudo test -s "$SSHDIR/ssh_host_${t}_key"; done
+          # 开机在 ssh.service 之前再检查一次：补建缺失的 host key，并修正属主/权限
+          sudo chmod +x "$MNT/usr/local/sbin/inextos-ax1800-ssh-keygen"
+          sudo mkdir -p "$MNT/etc/systemd/system/ssh.service.wants"
+          sudo ln -sfn /etc/systemd/system/inextos-ax1800-ssh-keygen.service \
+            "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-ssh-keygen.service"
+          sudo ln -sfn /etc/systemd/system/inextos-ax1800-ssh-keygen.service \
+            "$MNT/etc/systemd/system/ssh.service.wants/inextos-ax1800-ssh-keygen.service"
           echo "SSH host keys and ssh.service enablement OK"
 
           # 关闭 iStoreNext 首次网络覆盖脚本，改由我们的 bridge 服务接管
@@ -407,6 +418,10 @@ jobs:
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi.service" || { echo "ERROR: wifi service not enabled"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/inextos-ax1800-wifi-seed.service" || { echo "ERROR: wifi seed service not enabled"; exit 1; }
           test -L "$MNT/etc/systemd/system/multi-user.target.wants/ssh.service" || { echo "ERROR: ssh service not enabled"; exit 1; }
+          test -x "$MNT/usr/local/sbin/inextos-ax1800-ssh-keygen" || { echo "ERROR: missing ssh-keygen helper"; exit 1; }
+          test -L "$MNT/etc/systemd/system/ssh.service.wants/inextos-ax1800-ssh-keygen.service" || { echo "ERROR: ssh keygen service not wired to ssh.service"; exit 1; }
+          grep -q 'br-lan1' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: network script does not use br-lan1"; exit 1; }
+          ! grep -qE 'br-lan([^1]|$)' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: stale br-lan reference in network script"; exit 1; }
           grep -q '192.168.1.1/24' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: LAN IP not 192.168.1.1"; exit 1; }
           ! grep -q '192.168.100.1' "$MNT/usr/local/sbin/inextos-ax1800-network" || { echo "ERROR: stale 192.168.100.1 in network script"; exit 1; }
           echo "rootfs prepared; size:"
