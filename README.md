@@ -21,6 +21,8 @@ iNextOS ARM64（iNextOSA 26.2.1 / Debian 13 trixie）移植到京东云亚瑟 AX
 
 ## 刷入（rootfs 写入 p27，会清空 p27 原有数据）
 
+> 使用仓库内置 initramfs 从 U-Boot 启动并刷写的完整命令见 [FLASH.md](FLASH.md)。
+
 1. 备份 eMMC（尤其 p15 ART）。
 2. 确认存在 p27 大分区（`/dev/mmcblk0p27`，≥ 1800MiB）。**写入前请备份 p27 上需要保留的数据，安装脚本会清空 p27。**
 3. 把 Release 里的 `inextos-kernel.itb`、`inextos-rootfs-ax1800pro.ext4.xz`、`install-to-emmc.sh` 传到亚瑟（建议放 U 盘或数据分区，不要放 512M/1G 内存的 `/tmp`）。
